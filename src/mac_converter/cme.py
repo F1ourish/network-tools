@@ -2,6 +2,8 @@
 
 from bisect import bisect_right
 from dataclasses import dataclass, field
+from functools import cached_property
+from itertools import accumulate, pairwise
 import re
 from textwrap import dedent
 
@@ -29,6 +31,19 @@ _BUTTON = re.compile(r"([0-9]+)([:bcfmoswx])([0-9]+(?:,[0-9]+)*)", re.I)
 _PHONE_TOKEN = re.compile(r"(?<![\w])\+?[0-9]+(?![\w])")
 PAIR_RESOURCE = "ephone / ephone-dn"
 RESOURCE_KINDS = (PAIR_RESOURCE, "Телефонные номера")
+
+# Each group is one pass in ascending numeric order. A shared group interleaves
+# the two kinds of partially free pairs instead of ordering them by resource.
+FREE_FIRST = "Все - свободные сначала"
+PAIR_VIEWS = {
+    FREE_FIRST: (("both",), ("phone", "dn"), ("neither",)),
+    "Оба свободны": (("both",),),
+    "Свободен один из двух": (("phone", "dn"),),
+    "Свободен ephone": (("both", "phone"),),
+    "Свободен ephone-dn": (("both", "dn"),),
+    "Оба недоступны": (("neither",),),
+    "Все - по номеру": (("both", "phone", "dn", "neither"),),
+}
 
 
 class CMESyntaxError(InvalidNetworkInput):
@@ -715,33 +730,75 @@ class SectionAvailability:
     config: CMEConfig
     first: int
     last: int
+    view: str = FREE_FIRST
+
+    def _dn_reason(self, tag):
+        if tag in self.config.dns:
+            return "секция существует"
+        if tag in self.config.referenced_dns:
+            return "ссылка button"
+        if self.config.max_dn is not None and tag > self.config.max_dn:
+            return f"выше max-dn {self.config.max_dn}"
+        return ""
+
+    @cached_property
+    def _runs(self):
+        # Split only where a section, button reference or platform limit can
+        # change the status. Do not visit every tag in a million-number range.
+        cuts = {self.first, self.last + 1}
+        for occupied in (self.config.phones, self.config.dns, self.config.referenced_dns):
+            for tag in occupied:
+                if self.first <= tag <= self.last:
+                    cuts.update((tag, tag + 1))
+        limit = self.config.max_dn
+        if limit is not None and self.first <= limit < self.last:
+            cuts.add(limit + 1)
+        runs = []
+        for start, stop in pairwise(sorted(cuts)):
+            phone_free = start not in self.config.phones
+            dn_free = not self._dn_reason(start)
+            if phone_free:
+                status = "both" if dn_free else "phone"
+            else:
+                status = "dn" if dn_free else "neither"
+            if runs and runs[-1][2] == status:
+                runs[-1] = (runs[-1][0], stop, status)
+            else:
+                runs.append((start, stop, status))
+        return runs
+
+    @cached_property
+    def _visible(self):
+        return [
+            (start, stop)
+            for group in PAIR_VIEWS[self.view]
+            for start, stop, status in self._runs
+            if status in group
+        ]
+
+    @cached_property
+    def _ends(self):
+        return tuple(accumulate(stop - start for start, stop in self._visible))
 
     @property
     def total(self):
-        return self.last - self.first + 1
+        return self._ends[-1] if self._ends else 0
 
-    @property
+    @cached_property
     def free_phones(self):
-        return self.total - sum(self.first <= tag <= self.last for tag in self.config.phones)
-
-    @property
-    def free_dns(self):
-        high = min(self.last, self.config.max_dn) if self.config.max_dn is not None else self.last
-        return max(0, high - self.first + 1) - sum(
-            self.first <= tag <= high for tag in self.config.dns.keys() | self.config.referenced_dns
+        return sum(
+            stop - start for start, stop, status in self._runs if status in ("both", "phone")
         )
+
+    @cached_property
+    def free_dns(self):
+        return sum(stop - start for start, stop, status in self._runs if status in ("both", "dn"))
 
     def row(self, tag):
         phone = self.config.phones.get(tag)
         phone_status = f"✗ {tag} - секция существует" if phone else f"✓ {tag} - секция не создана"
-        if tag in self.config.dns:
-            dn_status = f"✗ {tag} - секция существует"
-        elif tag in self.config.referenced_dns:
-            dn_status = f"✗ {tag} - ссылка button"
-        elif self.config.max_dn is not None and tag > self.config.max_dn:
-            dn_status = f"✗ {tag} - выше max-dn {self.config.max_dn}"
-        else:
-            dn_status = f"✓ {tag} - секция не создана"
+        reason = self._dn_reason(tag)
+        dn_status = f"✗ {tag} - {reason}" if reason else f"✓ {tag} - секция не создана"
         mac = (phone.mac or "не указан") if phone else "-"
         return str(tag), phone_status, dn_status, mac
 
@@ -751,8 +808,18 @@ class SectionAvailability:
         pages = max(1, (self.total + size - 1) // size)
         if type(page) is not int or not 0 <= page < pages:
             raise InvalidNetworkInput(f"Номер страницы должен быть от 1 до {pages}.")
-        start = self.first + page * size
-        return tuple(self.row(tag) for tag in range(start, min(self.last + 1, start + size))), pages
+        return tuple(self.row(tag) for tag in self._tags(page * size, size)), pages
+
+    def _tags(self, offset, count):
+        index = bisect_right(self._ends, offset)
+        while count and index < len(self._visible):
+            start, stop = self._visible[index]
+            start += offset - (self._ends[index - 1] if index else 0)
+            take = min(count, stop - start)
+            yield from range(start, start + take)
+            offset += take
+            count -= take
+            index += 1
 
     def all_text(self):
         if self.total > COPY_LIMIT:
@@ -762,11 +829,15 @@ class SectionAvailability:
         return (
             "\t".join(PAIR_HEADERS)
             + "\n"
-            + "\n".join("\t".join(self.row(tag)) for tag in range(self.first, self.last + 1))
+            + "\n".join("\t".join(self.row(tag)) for tag in self._tags(0, self.total))
         )
 
 
-def section_availability(config: CMEConfig, first: str, last: str) -> SectionAvailability:
+def section_availability(
+    config: CMEConfig, first: str, last: str, view: str = FREE_FIRST
+) -> SectionAvailability:
+    if view not in PAIR_VIEWS:
+        raise InvalidNetworkInput("Выберите фильтр номеров секций.")
     start, end = first.strip(), last.strip()
     if not re.fullmatch(r"[0-9]{1,7}", start) or not re.fullmatch(r"[0-9]{1,7}", end):
         raise InvalidNetworkInput("Номера секций: введите целые границы от 1 до 1000000.")
@@ -775,14 +846,19 @@ def section_availability(config: CMEConfig, first: str, last: str) -> SectionAva
         raise InvalidNetworkInput(
             "Номера секций: начало и конец должны быть от 1 до 1000000; начало не больше конца."
         )
-    return SectionAvailability(config, low, high)
+    return SectionAvailability(config, low, high, view)
 
 
 def availability_report(result: SectionAvailability, page=0) -> tuple[str, int]:
     rows, pages = result.page(page)
     lines = [
         f"Номера секций {result.first}-{result.last}. Страница {page + 1} / {pages}.",
-        f"Не созданы секции ephone: {result.free_phones}; ephone-dn: {result.free_dns}.",
+        f"{result.view}: {result.total} из {result.last - result.first + 1}. Свободно во всём диапазоне: ephone: {result.free_phones}; ephone-dn: {result.free_dns}.",
+        *(
+            []
+            if rows
+            else ["Нет номеров, соответствующих фильтру. Выберите другой фильтр или диапазон."]
+        ),
         "✓ секция не создана; ✗ секция существует, есть ссылка button или превышен max-dn.",
         "Одинаковые номера в строке - сравнение двух независимых списков, а не привязка аппарата к DN.",
         PAIR_MAC_NOTE,

@@ -1632,8 +1632,9 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                             "Номер\tephone\tephone-dn", "46\t✓ 46", "47\t✗ 47", "48\t✓ 48"
                         )
                         rows = table_text.splitlines()
-                        assert len(rows) == 5 and rows[2].split("\t")[2].startswith("✓ 47")
-                        assert rows[3].split("\t")[2].startswith("✗ 48")
+                        assert [row.split("\t")[0] for row in rows[1:]] == ["46", "49", "47", "48"]
+                        assert rows[3].split("\t")[2].startswith("✓ 47")
+                        assert rows[4].split("\t")[2].startswith("✗ 48")
                         save_screenshot(hwnd, Path("smoke-results/cme-pairs-night.png"))
                         keys(0x11, 0x0D)
                         report_hwnd = activate_cme_window("Отчёт CUCME")
@@ -1646,6 +1647,28 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                         checks.append(
                             "CME table EXE: native Treeview and expanded view align both-free and independently occupied ephone/DN cells; selection copies TSV"
                         )
+                        # From the first bound, Shift+Tab reaches Resource, then the filter.
+                        for index, expected in (
+                            (1, ["46", "49"]),
+                            (2, ["47", "48"]),
+                            (0, ["46", "49", "47", "48"]),
+                        ):
+                            focus_control(0)
+                            keys(0x10, 0x09)
+                            keys(0x10, 0x09)
+                            keys(0x28)
+                            keys(0x11, 0x24)
+                            for _ in range(index):
+                                keys(0x28)
+                            keys(0x0D)
+                            keys(0x75)
+                            filtered = read_cme_text("Номер\tephone\tephone-dn")
+                            assert [
+                                row.split("\t")[0] for row in filtered.splitlines()[1:]
+                            ] == expected
+                        checks.append(
+                            "CME filters EXE: free pairs and partial pairs can be isolated and the grouped view restored"
+                        )
                         set_cme_bound(0, "584")
                         set_cme_bound(1, "586")
                         mac_report = copy_tool(
@@ -1657,10 +1680,9 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                         )
                         mac_rows = mac_table.splitlines()
                         assert len(mac_rows) == 4
-                        assert mac_rows[2].split("\t")[3] == "0011.2233.4455"
-                        assert mac_rows[1].split("\t")[3] == mac_rows[3].split("\t")[3] == "-"
-                        keys(0x24)  # Home, then the occupied ephone row.
-                        keys(0x28)
+                        assert mac_rows[3].split("\t")[3] == "0011.2233.4455"
+                        assert mac_rows[1].split("\t")[3] == mac_rows[2].split("\t")[3] == "-"
+                        keys(0x23)  # End: both-unavailable ephone is the last row.
                         mac_body, _ = cme_field(1)
                         mac_bounds = window_bounds(mac_body)
                         assert mac_bounds.bottom - mac_bounds.top >= 140, (

@@ -365,16 +365,16 @@ def test_real_pair_table_and_expanded_table_show_same_rows_and_copy_tsv(app):
     assert app.cme_table.winfo_ismapped() and not app.cme_output.winfo_ismapped()
     rows = [app.cme_table.item(item, "values") for item in app.cme_table.get_children()]
     assert len(rows) == 3
-    assert rows[1][0] == "85" and rows[1][1].startswith("✓ 85") and rows[1][2].startswith("✗ 85")
+    assert rows[-1][0] == "85" and rows[-1][1].startswith("✓ 85") and rows[-1][2].startswith("✗ 85")
     app.open_cme_report()
     app.root.update()
     mirror = app.cme_expanded_view.table
     assert [mirror.item(item, "values") for item in mirror.get_children()] == rows
-    app.cme_report_view.table.selection_set(app.cme_table.get_children()[1])
+    app.cme_report_view.table.selection_set(app.cme_table.get_children()[-1])
     app.cme_report_view.copy_rows()
     assert app.root.clipboard_get().splitlines() == [
         "Номер\tephone\tephone-dn\tMAC ephone",
-        "\t".join(rows[1]),
+        "\t".join(rows[-1]),
     ]
     app.cme_copy_numbers_button.invoke()
     assert len(app.root.clipboard_get().splitlines()) == 4
@@ -466,3 +466,32 @@ def test_lookup_displays_configured_forwarding_without_config_warnings(app):
     assert "Если нет ответа (noan): 31901 timeout 20" in output(app)
     assert "Замечания по всей конфигурации" not in output(app)
     assert app.cme_output.tag_ranges("heading")
+
+
+def test_pair_filter_syncs_both_windows_resets_paging_and_preserves_input(app):
+    load(app)
+    app.cme_mode.set("free")
+    app.cme_last.set("1000")
+    app._cme_move(1)
+    app.open_cme_report()
+    app.root.update()
+    combo = app.cme_expanded_filter_control.winfo_children()[-1]
+    combo.set("Оба недоступны")
+    assert app.cme_page_number == 0 and app.cme_pages == 1
+    assert app.cme_free_result.total == 2
+    assert app.cme_report_view.rows == app.cme_expanded_view.rows
+    assert [row[0] for row in app.cme_report_view.rows] == ["585", "760"]
+    app.copy_cme_numbers()
+    assert [row.split("\t")[0] for row in app.root.clipboard_get().splitlines()[1:]] == [
+        "585",
+        "760",
+    ]
+    app.cme_last.set("50")
+    assert expanded(app) == output(app)
+    assert "Нет номеров, соответствующих фильтру" in expanded(app)
+    assert app.cme_copy_numbers_button.instate(["disabled"])
+    app.cme_free_kind.set("Телефонные номера")
+    app.root.update()
+    assert not app.cme_filter_control.winfo_ismapped()
+    assert not combo.winfo_ismapped()
+    assert app.cme_config_input.get("1.0", "end-1c") == EXAMPLE_CONFIG

@@ -422,9 +422,10 @@ def test_paired_table_preserves_independent_namespaces_and_dangling_references()
     rows, pages = table.page()
     assert pages == 1 and len(rows) == 6
     assert rows[0] == ("46", "✓ 46 - секция не создана", "✓ 46 - секция не создана", "-")
-    assert rows[1][1].startswith("✗ 47") and rows[1][2].startswith("✓ 47")
-    assert rows[2][1].startswith("✓ 48") and rows[2][2].startswith("✗ 48")
-    assert rows[3][2] == "✗ 49 - ссылка button"
+    assert [row[0] for row in rows] == ["46", "50", "47", "48", "49", "51"]
+    assert rows[2][1].startswith("✗ 47") and rows[2][2].startswith("✓ 47")
+    assert rows[3][1].startswith("✓ 48") and rows[3][2].startswith("✗ 48")
+    assert rows[4][2] == "✗ 49 - ссылка button"
     assert rows[5][2] == "✗ 51 - выше max-dn 50"
     assert table.free_phones == 5 and table.free_dns == 3
     report, _ = availability_report(table)
@@ -438,8 +439,8 @@ def test_sip_and_templates_do_not_block_paired_or_individual_sccp_sections():
         "voice register global\n max-dn 20\n!\nephone-dn-template 1\n call-forward busy 31900\n!\nephone-dn 47\n number 31047\n ephone-dn-template 1\n!\nephone 48\n!"
     )
     rows, _ = section_availability(config, "47", "49").page()
-    assert rows[0][1].startswith("✓ 47") and rows[0][2].startswith("✗ 47")
-    assert rows[1][1].startswith("✗ 48") and rows[1][2].startswith("✓ 48")
+    assert rows[1][1].startswith("✓ 47") and rows[1][2].startswith("✗ 47")
+    assert rows[2][1].startswith("✗ 48") and rows[2][2].startswith("✓ 48")
     assert free_numbers(config, "dn", "47", "49").all_numbers() == ("48", "49")
     notes = diagnostics_report(config)
     assert "не ошибка Cisco-конфига" in notes
@@ -459,7 +460,7 @@ def test_pair_range_rejects_invalid_boundaries(first, last):
 def test_pair_pages_stay_bounded_for_a_million_section_numbers():
     result = section_availability(parse_config("ephone 1"), "1", "1000000")
     rows, pages = result.page(9999)
-    assert pages == 10000 and len(rows) == 100 and rows[-1][0] == "1000000"
+    assert pages == 10000 and len(rows) == 100 and rows[-2][0] == "1000000" and rows[-1][0] == "1"
     with pytest.raises(InvalidNetworkInput, match="10000 строк"):
         result.all_text()
     with pytest.raises(InvalidNetworkInput):
@@ -526,3 +527,35 @@ def test_diagnostics_explains_the_physical_error_line_without_mixing_warnings_in
         "Замечания по всей конфигурации"
         not in availability_report(section_availability(config, "46", "48"))[0]
     )
+
+
+def test_pair_views_order_page_and_export_the_same_matching_tags():
+    config = parse_config(
+        "telephony-service\n max-dn 7\n!\nephone 1\n description FREE\n button 1:3\n!\nephone 5\n!\nephone 8\n!\nephone-dn 1\n!\nephone-dn 6\n!"
+    )
+    expected = {
+        "Все - свободные сначала": [2, 4, 7, 3, 5, 6, 9, 1, 8],
+        "Оба свободны": [2, 4, 7],
+        "Свободен один из двух": [3, 5, 6, 9],
+        "Свободен ephone": [2, 3, 4, 6, 7, 9],
+        "Свободен ephone-dn": [2, 4, 5, 7],
+        "Оба недоступны": [1, 8],
+        "Все - по номеру": list(range(1, 10)),
+    }
+    for view, tags in expected.items():
+        result = section_availability(config, "1", "9", view)
+        assert result.total == len(tags)
+        _, pages = result.page(size=2)
+        visible = [int(row[0]) for i in range(pages) for row in result.page(i, 2)[0]]
+        assert visible == tags
+        assert [int(line.split("\t")[0]) for line in result.all_text().splitlines()[1:]] == tags
+
+
+def test_empty_and_sparse_pair_results_across_million_numbers():
+    config = parse_config("ephone 7\n button 1:7\n!")
+    rare = section_availability(config, "1", "1000000", "Оба недоступны")
+    assert rare.total == 1 and rare.page() == ((rare.row(7),), 1)
+    assert rare.all_text().splitlines()[1].startswith("7\t✗ 7")
+    empty = section_availability(config, "1", "1000000", "Свободен один из двух")
+    assert empty.page() == ((), 1) and empty.total == 0
+    assert "Нет номеров, соответствующих фильтру" in availability_report(empty)[0]

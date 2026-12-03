@@ -8,7 +8,9 @@ import ttkbootstrap as ttk
 from .acl_editor import AclEditor
 from .cme import (
     COPY_LIMIT,
+    FREE_FIRST,
     PAIR_RESOURCE,
+    PAIR_VIEWS,
     RESOURCE_KINDS,
     SEARCH_KINDS,
     CMESyntaxError,
@@ -65,6 +67,7 @@ class CMEPanel:
         self.cme_query = tk.StringVar(self.root)
         self.cme_search_kind = tk.StringVar(self.root, value="Любое поле")
         self.cme_free_kind = tk.StringVar(self.root, value=PAIR_RESOURCE)
+        self.cme_pair_filter = tk.StringVar(self.root, value=FREE_FIRST)
         self.cme_first = tk.StringVar(self.root, value="1")
         self.cme_last = tk.StringVar(self.root, value="100")
         self.cme_error = tk.StringVar(self.root)
@@ -84,6 +87,7 @@ class CMEPanel:
             modes, text="Свободные номера", variable=self.cme_mode, value="free", takefocus=True
         )
         self.cme_free_mode_button.pack(side="left", padx=(18, 0))
+        self.cme_filter_control = self._cme_filter_control(modes)
         self.cme_search_frame = ttk.Frame(page)
         self.cme_search_frame.grid(row=1, column=0, sticky="ew", pady=(0, 5))
         for column in range(2):
@@ -216,12 +220,36 @@ class CMEPanel:
             self.cme_query,
             self.cme_search_kind,
             self.cme_free_kind,
+            self.cme_pair_filter,
             self.cme_first,
             self.cme_last,
         ):
             variable.trace_add("write", self._cme_controls_changed)
         self._cme_clear_result()
         self._cme_update_notes()
+
+    def _cme_filter_control(self, parent):
+        frame = ttk.Frame(parent)
+        ttk.Label(frame, text="Показать:").pack(side="left", padx=(0, 5))
+        ttk.Combobox(
+            frame,
+            textvariable=self.cme_pair_filter,
+            values=tuple(PAIR_VIEWS),
+            state="readonly",
+            width=max(map(len, PAIR_VIEWS)),
+        ).pack(side="left")
+        return frame
+
+    def _cme_filter_visibility(self):
+        paired = self.cme_mode.get() == "free" and self.cme_free_kind.get() == PAIR_RESOURCE
+        controls = [self.cme_filter_control]
+        if self.cme_report_window is not None:
+            controls.append(self.cme_expanded_filter_control)
+        for control in controls:
+            if paired:
+                control.pack(side="right")
+            else:
+                control.pack_forget()
 
     def _cme_limit_panes(self, _event=None):
         height = self.cme_panes.winfo_height()
@@ -362,9 +390,11 @@ class CMEPanel:
             return "break"
         window = self._cme_window("Отчёт CUCME")
         self.cme_report_window = window
-        ttk.Label(window, text="Результат CUCME · та же страница, что во вкладке", padding=12).grid(
-            row=0, column=0, sticky="ew"
-        )
+        header = ttk.Frame(window, padding=12)
+        header.grid(row=0, column=0, sticky="ew")
+        ttk.Label(header, text="Результат CUCME · та же страница, что во вкладке").pack(side="left")
+        self.cme_expanded_filter_control = self._cme_filter_control(header)
+        self._cme_filter_visibility()
         self.cme_expanded_view = CMEReportView(self, window, large=True)
         self.cme_expanded_view.grid(row=1, column=0, sticky="nsew", padx=12)
         self.cme_expanded_output = self.cme_expanded_view.text
@@ -530,6 +560,7 @@ class CMEPanel:
             self.focus_input()
 
     def _cme_controls_changed(self, *_args):
+        self._cme_filter_visibility()
         self.cme_page_number = 0
         self.cme_page_value.set("1")
         self._cme_clear_result()
@@ -544,7 +575,14 @@ class CMEPanel:
         try:
             if self.cme_mode.get() == "free":
                 if self.cme_free_kind.get() == PAIR_RESOURCE:
-                    result = section_availability(config, self.cme_first.get(), self.cme_last.get())
+                    result = self.cme_free_result
+                    if not isinstance(result, SectionAvailability):
+                        result = section_availability(
+                            config,
+                            self.cme_first.get(),
+                            self.cme_last.get(),
+                            self.cme_pair_filter.get(),
+                        )
                     value, pages = availability_report(result, self.cme_page_number)
                     rows, _ = result.page(self.cme_page_number)
                 else:
@@ -579,7 +617,9 @@ class CMEPanel:
         self.cme_page_value.set(str(self.cme_page_number + 1))
         self.cme_page_label.set(f"{self.cme_page_number + 1} / {pages}")
         self.cme_copy_button.state(["!disabled"])
-        self.cme_copy_numbers_button.configure(text="Все строки" if rows else "Все номера")
+        self.cme_copy_numbers_button.configure(
+            text="Все строки" if isinstance(result, SectionAvailability) else "Все номера"
+        )
         self.cme_copy_numbers_button.state(
             ["!disabled"] if result is not None and 0 < result.total <= COPY_LIMIT else ["disabled"]
         )

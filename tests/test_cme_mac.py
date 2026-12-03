@@ -66,11 +66,11 @@ def test_equal_section_numbers_do_not_invent_a_mac_binding_to_dn():
 def test_mac_column_and_tsv_keep_each_phone_and_free_slot_distinct():
     table = section_availability(parse_config(CONFIG), "584", "586")
     rows, _ = table.page()
-    assert [row[3] for row in rows] == ["-", "0011.2233.4455", "-"]
+    assert [row[3] for row in rows] == ["-", "-", "0011.2233.4455"]
     text = table.all_text()
     assert text.splitlines()[0] == "Номер\tephone\tephone-dn\tMAC ephone"
     assert all(len(line.split("\t")) == 4 for line in text.splitlines())
-    assert text.splitlines()[2].endswith("\t0011.2233.4455")
+    assert text.splitlines()[-1].endswith("\t0011.2233.4455")
     assert "MAC ephone" in availability_report(table)[0]
 
 

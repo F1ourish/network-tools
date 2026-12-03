@@ -42,7 +42,7 @@ def test_mac_table_column_is_visible_and_copies_in_both_windows(app):
     app.root.update()
     table = app.cme_table
     assert table.heading("mac", "text") == "MAC ephone"
-    item = table.get_children()[1]
+    item = table.get_children()[-1]
     assert table.item(item, "values")[3] == "0011.2233.4455"
     table.see(item)
     app.root.update()
@@ -57,12 +57,12 @@ def test_mac_table_column_is_visible_and_copies_in_both_windows(app):
     app.open_cme_report()
     app.root.update()
     mirror = app.cme_expanded_view.table
-    mirror.selection_set(mirror.get_children()[1])
+    mirror.selection_set(mirror.get_children()[-1])
     app.cme_expanded_view.copy_rows()
     assert app.root.clipboard_get() == copied
     app.cme_copy_numbers_button.invoke()
     assert len(app.root.clipboard_get().splitlines()) == 4
-    assert app.root.clipboard_get().splitlines()[2].endswith("\t0011.2233.4455")
+    assert app.root.clipboard_get().splitlines()[-1].endswith("\t0011.2233.4455")
 
 
 def test_replacing_config_removes_old_mac_from_main_and_expanded_results(app):
@@ -88,7 +88,7 @@ def test_compact_table_keeps_mac_rows_visible_after_resize_and_sash_drag(app):
         app._cme_limit_panes()
         app.root.update()
         table = app.cme_table
-        item = table.get_children()[1]
+        item = table.get_children()[-1]
         table.see(item)
         app.root.update()
         bounds = table.bbox(item, "mac")
