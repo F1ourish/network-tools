@@ -51,13 +51,35 @@ def test_group_edit_clears_stale_report_then_rechecks_and_highlights_own_error(a
     app.open_acl_objects()
     app.root.update()
     editor = app.acl_objects_editor
+    # update() can also run the 180 ms recalculation on a busy desktop.
+    # Capture the state immediately after the actual editor change handler.
+    pending = []
+
+    def observe_edit(_event):
+        if app._acl_job is not None:
+            pending.append(
+                (
+                    app.acl_copy_button.instate(["disabled"]),
+                    app.acl_output.get("1.0", "end-1c"),
+                    app.briefs[4],
+                    app.workspace.brief.instate(["disabled"]),
+                )
+            )
+
+    observer = editor.text.bind("<<Modified>>", observe_edit, add="+")
     editor.text.delete("2.0", "2.end")
     editor.text.insert("2.0", "host 203.0.113.10")
     app.root.update()
-    assert app.acl_copy_button.instate(["disabled"])
-    assert app.acl_output.get("1.0", "end-1c") == ""
-    app._acl_flow_update()
+    editor.text.unbind("<<Modified>>", observer)
+    assert pending and all(state == (True, "", "", True) for state in pending)
+    if app._acl_job is not None:
+        ready = tk.BooleanVar(app.root, value=False)
+        app.root.after(250, ready.set, True)
+        app.root.wait_variable(ready)
+    assert app._acl_job is None
     assert "ACL блокируют" in app.acl_conclusion.get()
+    assert app.acl_copy_button.instate(["!disabled"])
+    assert "Заблокирован" in app.acl_stats.rows[0][1]
     editor.text.insert(tk.END, "\ngroup-object CLIENTS")
     app.root.update()
     app._acl_flow_update()

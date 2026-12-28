@@ -39,8 +39,13 @@ def test_cme_shortreport_follows_button_not_section_id():
 @pytest.mark.gui
 def test_layout_preserves_state_and_theme(app):
     app.input_value.set("aabb.ccdd.eeff")
-    app.root.geometry("1200x830")
+    # Tk's default maximum size may be smaller than the wide layout on CI.
+    scale = max(1, app.root.winfo_fpixels("1i") / 96)
+    width, height = round(1200 * scale), round(830 * scale)
+    app.root.maxsize(width + 100, height + 100)
+    app.root.geometry(f"{width}x{height}")
     app.root.update()
+    assert app.root.winfo_width() >= 1090 * scale
     assert app.workspace.rail.winfo_ismapped()
     app.workspace.buttons[1][1].invoke()
     app.root.update()
