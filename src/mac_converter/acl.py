@@ -1,6 +1,6 @@
-"""Strict, offline Cisco IOS IPv4 ACL parsing and first-match evaluation."""
+"""Strict, offline Cisco IOS and NX-OS IPv4 ACL parsing and first-match evaluation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from ipaddress import IPv4Address
 import re
 
@@ -125,6 +125,13 @@ class PortCondition:
 
 
 @dataclass(frozen=True)
+class PortGroup:
+    """A reference alone does not tell us which ports belong to this group."""
+
+    name: str
+
+
+@dataclass(frozen=True)
 class Flow:
     source: IPv4Address
     destination: IPv4Address
@@ -188,8 +195,8 @@ class Rule:
     protocol: int | None
     source: AddressCondition | NetworkGroup
     destination: AddressCondition | NetworkGroup
-    source_port: PortCondition | None
-    destination_port: PortCondition | None
+    source_port: PortCondition | PortGroup | None
+    destination_port: PortCondition | PortGroup | None
     established: bool
     line: int
     sequence: int | None
@@ -203,16 +210,21 @@ class Rule:
         if self.established and not flow.ack_or_rst:
             return False, ""
         missing = []
+        unknown_groups = []
         for label, condition, port in (
             ("источника", self.source_port, flow.source_port),
             ("назначения", self.destination_port, flow.destination_port),
         ):
             if condition is None:
                 continue
-            if port is None:
+            if isinstance(condition, PortGroup):
+                unknown_groups.append(condition.name)
+            elif port is None:
                 missing.append(label)
             elif not condition.matches(port):
                 return False, ""
+        if unknown_groups:
+            return None, "Неизвестен состав portgroup " + ", ".join(unknown_groups) + "."
         if missing:
             return None, "Неизвестен порт " + " и ".join(missing) + "."
         details = ["Первое совпадение по порядку правил."]
@@ -232,7 +244,8 @@ class Acl:
 
 
 class _Tokens:
-    def __init__(self, words, object_groups):
+    def __init__(self, words, object_groups, nxos=False):
+        self.nxos = nxos
         self.words = words
         self.object_groups = object_groups
         self.position = 0
@@ -265,12 +278,24 @@ class _Tokens:
             return AddressCondition()
         if word == "host":
             return AddressCondition(int(ipv4_address(self.take())), 0)
+        if self.nxos and "/" in word:
+            base, prefix = word.split("/", 1)
+            if not re.fullmatch(r"[0-9]{1,2}", prefix) or int(prefix) > 32:
+                raise InvalidNetworkInput("Укажите длину префикса IPv4 от 0 до 32.")
+            return AddressCondition(int(ipv4_address(base)), (1 << (32 - int(prefix))) - 1)
         address = int(ipv4_address(word))
         if standard and (not self.peek() or self.peek() in ("log", "log-input")):
             return AddressCondition(address, 0)
         return AddressCondition(address, int(ipv4_address(self.take())))
 
     def port(self):
+        if self.nxos and self.peek() == "portgroup":
+            self.take()
+            if not self.peek():
+                raise InvalidNetworkInput("Укажите имя portgroup.")
+            name = self.words[self.position]
+            self.take()
+            return PortGroup(name)
         if self.peek() not in OPERATORS:
             return None
         operator = self.take()
@@ -305,6 +330,7 @@ def parse_acl(value: str, *, object_groups: dict[str, NetworkGroup] | None = Non
         raise InvalidNetworkInput("Допускается до 10000 строк и 1 МБ текста ACL.")
     rules, sequences = [], set()
     name, kind = "", None
+    nxos = False
     numbered = set()
     for line, raw in enumerate(value.splitlines(), 1):
         text = raw.strip()
@@ -315,6 +341,15 @@ def parse_acl(value: str, *, object_groups: dict[str, NetworkGroup] | None = Non
         try:
             config = re.fullmatch(r"ip access-list (standard|extended) (\S+)", text, re.I)
             shown = re.fullmatch(r"(Standard|Extended) IP access list (\S+)", text, re.I)
+            nexus = re.fullmatch(r"IPV4\s+ACL\s+(\S+)", text, re.I)
+            if nexus:
+                if name or kind or sequences:
+                    raise InvalidNetworkInput("В одно поле вставляйте один список ACL.")
+                # NX-OS names may be numeric without implying IOS standard ACL semantics.
+                name, kind, nxos = nexus[1], "extended", True
+                continue
+            if nxos and (config or shown or words[0].lower() == "access-list"):
+                raise InvalidNetworkInput("Не смешивайте форматы ACL IOS и NX-OS.")
             header = config or shown
             if header:
                 new_kind, new_name = header.group(1).lower(), header.group(2)
@@ -351,7 +386,7 @@ def parse_acl(value: str, *, object_groups: dict[str, NetworkGroup] | None = Non
                 raise InvalidNetworkInput("Неполное правило.")
             if words[0].lower() == "remark":
                 continue
-            tokens = _Tokens(words, object_groups or {})
+            tokens = _Tokens(words, object_groups or {}, nxos)
             action = tokens.take()
             if action not in ("permit", "deny"):
                 raise InvalidNetworkInput(
@@ -454,7 +489,69 @@ def evaluate_acl(acl: Acl, flow: Flow) -> Decision:
     return Decision(False, None, "Неявный deny: ни одно правило не совпало.")
 
 
-def check_conversation(
+@dataclass(frozen=True)
+class AclReport:
+    text: str
+    request: Decision
+    response: Decision | None
+    directions: tuple[str, str] | None
+    conclusion: str
+    flow: Flow
+    names: tuple[str, str]
+
+    @staticmethod
+    def verdict(decision):
+        if decision is None:
+            return "Не проверен", "warn"
+        if decision.rule is None:
+            if decision.allowed:
+                return "Без ACL", "normal"
+            return "Неявный deny", "bad"
+        if decision.allowed is None:
+            return "Не хватает данных", "warn"
+        return ("Разрешён", "good") if decision.allowed else ("Заблокирован", "bad")
+
+    def overview(self):
+        rows = []
+        for role, direction, decision in zip(
+            ("Запрос", "Ответ"),
+            self.directions or ("", ""),
+            (self.request, self.response),
+            strict=True,
+        ):
+            status, tone = self.verdict(decision)
+            caption = f"{role}  ·  ACL {direction}" if direction else role
+            if decision and decision.rule:
+                rule = decision.rule
+                caption += (
+                    f"  ·  seq {rule.sequence}"
+                    if rule.sequence is not None
+                    else f"  ·  строка {rule.line}"
+                )
+            rows.append((caption, status, tone))
+        return rows
+
+    def brief(self):
+        lines = [self.flow.text()]
+        if self.directions:
+            lines.append(
+                "Интерфейс со стороны "
+                + ("источника" if self.directions[0] == "in" else "назначения")
+            )
+        for (caption, outcome, _), name, decision in zip(
+            self.overview(), self.names, (self.request, self.response), strict=True
+        ):
+            suffix = f" ({name})" if name else ""
+            lines.append(f"{caption}{suffix} — {outcome.lower()}")
+            if decision is not None and decision.allowed is None:
+                lines.append(decision.reason)
+        lines.append(
+            "Только ACL интерфейса. Маршрутизация, NAT и состояние соединения не учитываются."
+        )
+        return "\n".join(lines)
+
+
+def _conversation(
     forward_value: str,
     reverse_value: str,
     flow: Flow,
@@ -463,7 +560,7 @@ def check_conversation(
     reverse_absent=False,
     object_group_value="",
     directions: tuple[str, str] | None = None,
-) -> str:
+) -> AclReport:
     labels = (
         tuple(f"ACL {direction}" for direction in directions)
         if directions
@@ -510,6 +607,7 @@ def check_conversation(
         else evaluate_acl(forward_acl, flow)
     )
     lines = [f"Запрос: {flow.text()}", *context(forward_acl, 0, forward_absent), request.text(), ""]
+    response = None
     if reverse_acl is None and not reverse_absent:
         lines.append("Ответ: ACL не задан, обратный поток не проверен.")
         lines.append(
@@ -544,14 +642,20 @@ def check_conversation(
             lines.append("Вывод: запрос и ответ разрешены указанными ACL.")
         else:
             lines.append("Вывод: для двусторонней проверки недостаточно данных.")
+    conclusion = lines[-1]
     lines.append(
         "Проверены только эти ACL: без NAT, маршрутизации, stateful firewall и фрагментов. "
         "TCP-ответ моделируется с ACK=1; established не является отслеживанием соединения."
     )
-    return "\n".join(lines)
+    names = tuple((acl.name or "") if acl else "" for acl in (forward_acl, reverse_acl))
+    return AclReport("\n".join(lines), request, response, directions, conclusion, flow, names)
 
 
-def check_interface_acls(
+def check_conversation(forward_value: str, reverse_value: str, flow: Flow, **options) -> str:
+    return _conversation(forward_value, reverse_value, flow, **options).text
+
+
+def interface_report(
     inbound_value: str,
     outbound_value: str,
     flow: Flow,
@@ -560,14 +664,14 @@ def check_interface_acls(
     inbound_absent=False,
     outbound_absent=False,
     object_group_value="",
-) -> str:
+) -> AclReport:
     """Keep Cisco in/out lists fixed; map the conversation at the selected interface."""
     values = (inbound_value, outbound_value)
     absent = (inbound_absent, outbound_absent)
     order = (0, 1) if interface_at_source else (1, 0)
     directions = ("in", "out") if interface_at_source else ("out", "in")
     try:
-        report = check_conversation(
+        report = _conversation(
             values[order[0]],
             values[order[1]],
             flow,
@@ -581,4 +685,8 @@ def check_interface_acls(
             error.line, error.rule, error.detail, order[error.side], error.label
         ) from None
     location = "источника" if interface_at_source else "назначения"
-    return f"Интерфейс Cisco: со стороны {location}.\n\n{report}"
+    return replace(report, text=f"Интерфейс Cisco: со стороны {location}.\n\n{report.text}")
+
+
+def check_interface_acls(inbound_value: str, outbound_value: str, flow: Flow, **options) -> str:
+    return interface_report(inbound_value, outbound_value, flow, **options).text

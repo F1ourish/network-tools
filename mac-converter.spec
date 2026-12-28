@@ -9,7 +9,12 @@ from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
 )
 
+from mac_converter.appearance import write_ico
+
 root = Path(SPECPATH)
+ico_path = root / "build" / "NetworkTools.ico"
+ico_path.parent.mkdir(exist_ok=True)
+write_ico(ico_path)
 version = run_path(str(root / "src" / "mac_converter" / "__init__.py"))["__version__"]
 numeric_version = tuple(int(part) for part in version.split(".")) + (0,)
 
@@ -77,5 +82,5 @@ exe = EXE(
     name="NetworkTools", debug=False, bootloader_ignore_signals=False,
     strip=False, upx=False, console=False, disable_windowed_traceback=True,
     manifest=str(root / "packaging" / "windows.manifest"), version=version_info,
-    icon="NONE", uac_admin=False,
+    icon=str(ico_path), uac_admin=False,
 )

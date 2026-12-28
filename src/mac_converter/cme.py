@@ -541,9 +541,33 @@ def diagnostics_report(config: CMEConfig | None, error: str = "", raw: str = "")
     return "\n".join(lines)
 
 
+def _link_summary(config: CMEConfig, links: tuple[Link, ...], page: int) -> str:
+    lines = [
+        f"Связей по снимку: {len(links)} · страница {page + 1} из {max(1, (len(links) + 9) // 10)}"
+    ]
+    for link in links[page * 10 : (page + 1) * 10]:
+        phone, dn = config.phones.get(link.phone), config.dns.get(link.dn)
+        handset = f"ephone {phone.tag} · MAC {phone.mac or 'не задан'}" if phone else "Нет ephone"
+        number = (
+            f"DN {dn.tag} · номер {dn.number or 'не задан'}"
+            if dn
+            else ("Нет DN" if link.dn is None else f"DN {link.dn} не найден")
+        )
+        lines.append(f"{handset} — {number}")
+    return "\n".join(lines)
+
+
 def lookup_report(
     config: CMEConfig, query: str, kind: str = "all", page: int = 0
 ) -> tuple[str, int]:
+    text, pages, _ = lookup_results(config, query, kind, page)
+    return text, pages
+
+
+def lookup_results(
+    config: CMEConfig, query: str, kind: str = "all", page: int = 0
+) -> tuple[str, int, str]:
+    """Full report and short copy share the same search and page."""
     links = find_links(config, query, kind)
     pages = max(1, (len(links) + 9) // 10)
     if type(page) is not int or not 0 <= page < pages:
@@ -602,7 +626,7 @@ def lookup_report(
         "",
         "Поиск по предоставленному снимку; регистрация телефона и фактическая занятость линии не проверяются.",
     ]
-    return "\n".join(lines), pages
+    return "\n".join(lines), pages, _link_summary(config, links, page)
 
 
 @dataclass(frozen=True)

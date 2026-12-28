@@ -1,4 +1,4 @@
-# MTU и ACL в 1.5.0
+# MTU и ACL
 
 ## MTU
 
@@ -49,6 +49,14 @@ L2TP без Offset, выбранный PPP header отражает фактич�
 - [L2TPv2 RFC 2661](https://www.rfc-editor.org/rfc/rfc2661.html), [L2TP/IPsec RFC 3193](https://www.rfc-editor.org/rfc/rfc3193.html)
 
 ## ACL
+
+Вывод NX-OS поддерживается по одному блоку `IPV4 ACL <имя>` на поле.
+В таком блоке числовое имя не задаёт тип списка, а адрес с префиксом от /0 до /32
+проверяется по старшим битам. Разбор IOS остаётся отдельным.
+При проверке TCP/UDP ссылка на `portgroup` без известного состава даёт
+«Не хватает данных» на первом потенциально решающем правиле. Если другое условие
+правила заведомо не выполнено, например не совпадает подсеть, это правило не подходит.
+[Справочник команд Cisco Nexus 5000](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus5000/sw/command/reference/security/n5k-sec-cr/n5k-sec_cmds_p.html).
 
 Каждое поле содержит один список. Поддерживаются standard/extended IPv4 Cisco IOS
 ACL в конфигурационном и показанном в справке show-формате, сырые permit/deny,

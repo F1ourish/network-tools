@@ -211,7 +211,8 @@ class MtuCalculation:
 
     def copy_text(self):
         return (
-            "\n".join(f"{label}: {value}" for label, value in self.rows().items())
+            f"{next(k for k, v in PROFILES.items() if v == self.options.profile)} · внутренний IPv{self.options.inner_ip} · байты\n"
+            + "\n".join(f"{label}: {value}" for label, value in self.rows().items())
             + "\n\n"
             + self.explanation()
         )

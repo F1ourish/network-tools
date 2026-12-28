@@ -87,7 +87,7 @@ class ResizableArea(ttk.Frame):
 
     def apply_theme(self):
         for handle in self.handles.values():
-            handle.configure(background=self.app.style.colors.bg)
+            handle.configure(background=self.app.colors["bg"])
         self._draw_grips()
 
     def _local_resize(self, axis):

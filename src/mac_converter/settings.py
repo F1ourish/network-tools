@@ -6,6 +6,10 @@ from pathlib import Path
 import tempfile
 
 
+THEMES = {"day": "Дневная", "night": "Ночная", "linen": "Лён", "graphite": "Графит"}
+DARK_THEMES = ("night", "graphite")
+
+
 def default_settings_path() -> Path:
     if os.name == "nt":
         parent = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
@@ -24,12 +28,12 @@ class ThemeSettings:
                 return "day"
             data = json.loads(self.path.read_text(encoding="utf-8"))
             theme = data.get("theme") if isinstance(data, dict) else None
-            return theme if theme in ("day", "night") else "day"
+            return theme if isinstance(theme, str) and theme in THEMES else "day"
         except (OSError, ValueError, UnicodeError):
             return "day"
 
     def save(self, theme: str) -> None:
-        if theme not in ("day", "night"):
+        if theme not in THEMES:
             raise ValueError("Unknown theme")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = None

@@ -159,16 +159,18 @@ class FreeIPCalculation:
         result = free_ip_page(self, page)
         lines = [
             f"Подсеть: {self.network}",
+            f"Кандидатов по ARP: {self.total}",
+            "Перед назначением сверьте адрес с IPAM/DHCP и проверьте конфликт.",
+            "",
             f"Хостовых позиций: {self.host_count}",
             f"IPv4 в ARP: {len(self.arp.addresses)} уникальных; в подсети: {self.arp_in_subnet}",
             f"Вне подсети: {len(self.arp.addresses) - self.arp_in_subnet}",
             f"Занятых хостовых позиций по ARP: {self.occupied_hosts}",
             f"Исключения охватывают: {self.excluded_hosts}",
-            f"Кандидатов по ARP: {self.total}",
             "Пересечения ARP и исключений учитываются один раз.",
             f"Страница {result.page + 1} / {result.pages}",
             "Адреса отсутствуют в предоставленном ARP и не входят в исключения.",
-            "Это кандидаты, а не подтверждение свободного адреса; сверить IPAM/DHCP и проверить конфликт.",
+            "Список кандидатов — не подтверждение свободного адреса.",
         ]
         return "\n".join(lines + ["", *result.addresses])
 

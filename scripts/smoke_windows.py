@@ -30,6 +30,12 @@ def verify_binary(binary: Path) -> list[str]:
         assert pe.FILE_HEADER.Machine == 0x8664, "Not a Windows x64 executable"
         assert pe.OPTIONAL_HEADER.Subsystem == 2, "Executable would create a console"
         checks.append("PE x64; Windows GUI subsystem (no console)")
+        resources = {entry.id: entry for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries}
+        assert 14 in resources and 3 in resources, "Missing Windows icon group or image"
+        from mac_converter.appearance import ICON_SIZES
+
+        assert len(resources[3].directory.entries) >= len(ICON_SIZES), "Missing icon sizes"
+        checks.append("Embedded multi-resolution Network Tools icon")
         manifests = []
         for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
             if entry.id == 24:

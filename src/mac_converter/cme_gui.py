@@ -19,7 +19,7 @@ from .cme import (
     diagnostics_report,
     free_numbers,
     free_report,
-    lookup_report,
+    lookup_results,
     parse_config,
     section_availability,
 )
@@ -162,7 +162,7 @@ class CMEPanel:
         actions = ttk.Frame(output_panel)
         actions.grid(row=2, column=0, sticky="ew", pady=(5, 0))
         self.cme_copy_button = ttk.Button(
-            actions, text="Копировать отчёт", command=self.copy_cme_report
+            actions, text="Копировать отчёт", bootstyle="primary", command=self.copy_cme_report
         )
         self.cme_copy_button.pack(side="left")
         self.cme_copy_numbers_button = ttk.Button(
@@ -277,6 +277,7 @@ class CMEPanel:
             self._cme_job = None
 
     def _cme_clear_result(self):
+        self._set_brief(7)
         self.cme_free_result = None
         self.cme_pages = 1
         self.cme_page_label.set("")
@@ -593,6 +594,7 @@ class CMEPanel:
             else:
                 result = None
                 if not self.cme_query.get().strip():
+                    self._set_brief(7)
                     self.cme_error.set("")
                     self.cme_report_view.set_report(
                         "Введите телефон, номер ephone/ephone-dn или часть имени. Конфиг остаётся в редакторе."
@@ -600,7 +602,7 @@ class CMEPanel:
                     self._sync_cme_report()
                     self._cme_update_notes()
                     return
-                value, pages = lookup_report(
+                value, pages, brief = lookup_results(
                     config,
                     self.cme_query.get(),
                     SEARCH_KINDS.get(self.cme_search_kind.get(), ""),
@@ -614,6 +616,14 @@ class CMEPanel:
         self.cme_error.set("")
         self.cme_free_result, self.cme_pages, self._cme_rows = result, pages, rows
         self.cme_report_view.set_report(value, rows)
+        if isinstance(result, SectionAvailability):
+            brief = (
+                "\n".join(value.splitlines()[:2])
+                + "\nНомера ephone и DN независимы. Данные по снимку конфигурации."
+            )
+        elif result is not None:
+            brief = f"Телефоны {self.cme_first.get()}–{self.cme_last.get()} · по снимку конфигурации\nДоступно номеров: {result.total}."
+        self._set_brief(7, brief)
         self.cme_page_value.set(str(self.cme_page_number + 1))
         self.cme_page_label.set(f"{self.cme_page_number + 1} / {pages}")
         self.cme_copy_button.state(["!disabled"])

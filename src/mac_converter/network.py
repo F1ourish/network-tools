@@ -102,7 +102,17 @@ class IPv4Calculation:
         }
 
     def copy_text(self) -> str:
-        return "\n".join(f"{label}: {value}" for label, value in self.rows().items())
+        rows = self.rows()
+        keys = (
+            ("Подсеть CIDR", "Диапазон хостов", "Хостовых позиций", "Broadcast подсети"),
+            ("Адрес подсети", "Первый хост", "Последний хост", "Всего адресов"),
+            ("Префикс", "Полная маска", "Wildcard", "Двоичная маска"),
+        )
+        return (
+            "\n\n".join("\n".join(f"{name}: {rows[name]}" for name in block) for block in keys)
+            + "\n\n"
+            + self.note
+        )
 
 
 def calculate_ipv4(
@@ -215,14 +225,18 @@ class RouteLookup:
     def copy_text(self) -> str:
         if not self.matches:
             return f"IP назначения: {self.address}\nСовпадений нет."
-        lines = [f"IP назначения: {self.address}", "Совпадения по длине префикса:"]
+        best = self.best
+        title = "Самый длинный префикс" if len(best) == 1 else f"Равные кандидаты ({len(best)})"
+        lines = [f"IP назначения: {self.address}", "", title]
         longest = self.matches[0].network.prefixlen
-        for entry in self.matches:
+        for index, entry in enumerate(self.matches):
+            if index == len(best):
+                lines.extend(("", "Другие совпадения"))
             marker = "[LPM] " if entry.network.prefixlen == longest else ""
             label = f"  {entry.label}" if entry.label else ""
             lines.append(f"{marker}{entry.network}{label}")
-        if len(self.best) > 1:
-            lines.append("Несколько равных наиболее специфичных кандидатов.")
+        if len(best) > 1:
+            lines.insert(3 + len(best), "Несколько равных наиболее специфичных кандидатов.")
         return "\n".join(lines)
 
 

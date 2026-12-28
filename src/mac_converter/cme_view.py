@@ -21,6 +21,8 @@ class CMEReportView(ResizableArea):
         self.text_frame, self.text = app._text_widget(
             self.body, height=4, readonly=True, resizable=False
         )
+        self.text.report = True
+        self.text.cme_result = True
         self.text.configure(font="TkDefaultFont", spacing1=2, spacing3=2)
         self.text_frame.grid(row=0, column=0, sticky="nsew")
         self.heading_font = font.nametofont("TkDefaultFont").copy()
@@ -70,6 +72,15 @@ class CMEReportView(ResizableArea):
         self.table.bind("<Shift-F10>", self._table_menu)
         self.table_frame.bind("<Configure>", self._table_layout)
         self.table_frame.grid_remove()
+        app.surfaces.append(self)
+        self.theme()
+
+    def theme(self):
+        p = self.app.colors
+        self.table.tag_configure("pair", background=p["yes"], foreground=p["good"])
+        self.table.tag_configure("one", background=p["pending"], foreground=p["warn"])
+        self.table.tag_configure("busy", background=p["field"], foreground=p["muted"])
+        self.text.tag_configure("heading", foreground=p["ink"])
 
     def _table_layout(self, event):
         self.summary_label.configure(wraplength=max(200, event.width - 12))
@@ -97,7 +108,8 @@ class CMEReportView(ResizableArea):
             self.table_frame.grid()
             self.table.delete(*self.table.get_children())
             for row in rows:
-                self.table.insert("", "end", values=row)
+                available = sum(value.startswith("✓") for value in row[1:3])
+                self.table.insert("", "end", values=row, tags=(("busy", "one", "pair")[available],))
             self.summary.set("\n".join([*value.splitlines()[:2], PAIR_MAC_NOTE]))
             self.table.yview_moveto(0)
         else:
@@ -154,6 +166,8 @@ class CMEReportView(ResizableArea):
         (self.table if self.rows else self.text).focus_set()
 
     def destroy(self):
+        if self in self.app.surfaces:
+            self.app.surfaces.remove(self)
         if self._fit_job is not None:
             self.after_cancel(self._fit_job)
         if self.text in self.app._plain_text_widgets:

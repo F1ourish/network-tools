@@ -1,10 +1,10 @@
 # Сборка и выпуск Network Tools
 
-Версия документа: 2.9; дата: 03.12.2026; контур: Windows / GitHub Actions.
+Версия документа: 3.0; дата: 28.12.2026; контур: Windows / GitHub Actions.
 
 Выпуск проходит через тесты исходников, запуск готового EXE и проверку hashes.
 Публикуется точный source commit, для которого Windows job сформировал assets.
-Целевая версия - 1.10.0; результат опубликованной сборки - RELEASE_VERIFICATION.json в релизе.
+Целевая версия - 1.11.0; результат опубликованной сборки - RELEASE_VERIFICATION.json в релизе.
 
 ## Подготовка и сборка
 
@@ -27,6 +27,8 @@ Pre-check должен показать 3.12.10, 64 bit и доступный Tk
 PyInstaller создаёт onefile EXE без console, UPX и elevation. Оригинальные
 notices runtime и UI assets проверяются перед сборкой и в готовом архиве.
 
+При сборке appearance.py создаёт многоразмерный ICO из того же значка, что и у окна.
+Скрипт проверяет наличие группы значков и ресурсов изображений в PE.
 Win32 smoke запускает EXE в новой папке с пробелами/кириллицей, только EXE,
 без Python/Tcl переменных и Python в PATH. Проверяет реальный process token
 и DLL, MAC, IPv4, MSS, LPM, ACL/IP-группы, пароли, кандидаты ARP, CUCME, clipboard, clear/recovery, темы и reopen.
@@ -38,7 +40,7 @@ Win32 smoke запускает EXE в новой папке с пробелам�
 | Файл | Назначение |
 | --- | --- |
 | dist/NetworkTools.exe | Standalone GUI x64 |
-| dist/NetworkTools-1.10.0-windows-x64.zip | EXE, инструкция, notices и verification report |
+| dist/NetworkTools-1.11.0-windows-x64.zip | EXE, инструкция, notices и verification report |
 | dist/RELEASE_VERIFICATION.json | Version, source commit, runner, dependencies, pytest summary, actual smoke checks |
 | dist/SHA256SUMS.txt | SHA-256 EXE, ZIP и verification JSON |
 | smoke-results/pytest.xml | Фактические результаты pytest |
@@ -51,7 +53,7 @@ ZIP и sums создаются только после successful smoke. Failed 
 
 ```powershell
 Get-FileHash .\dist\NetworkTools.exe -Algorithm SHA256
-Get-FileHash .\dist\NetworkTools-1.10.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\dist\NetworkTools-1.11.0-windows-x64.zip -Algorithm SHA256
 Get-Content .\dist\SHA256SUMS.txt
 ```
 
@@ -76,7 +78,7 @@ Linux и publisher используют ubuntu-24.04: для закреплён�
 | Artifact | Содержимое при распаковке |
 | --- | --- |
 | NetworkTools-windows-x64-<ref> | NetworkTools.exe в корне |
-| NetworkTools-portable-<ref> | NetworkTools-1.10.0-windows-x64.zip в корне |
+| NetworkTools-portable-<ref> | NetworkTools-1.11.0-windows-x64.zip в корне |
 | NetworkTools-verification-<ref> | dist/SHA256SUMS.txt, dist/RELEASE_VERIFICATION.json и smoke-results/ |
 
 Publisher скачивает первые два artifact в verified/dist, третий в verified.
@@ -89,7 +91,7 @@ assets, версию, source commit, successful smoke и hash проверенн
 `gh release create` создаёт v<version> для точного github.sha и прикладывает
 четыре assets. Existing release/tag не перезаписывается; при занятой версии
 устранить причину и выпустить новую версию. Тег при отдельном tag build должен
-совпадать с __version__. Publisher выбирает docs/RELEASE_<версия>.md; для 1.10.0 - docs/RELEASE_1_10_0.md.
+совпадать с __version__. Publisher выбирает docs/RELEASE_<версия>.md; для 1.11.0 - docs/RELEASE_1_11_0.md.
 
 После выпуска проверить страницу Release, target commit, имена и hashes assets.
 GitHub artifact имеет retention; Release assets являются основной поставкой.

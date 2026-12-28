@@ -5,6 +5,7 @@ import tkinter as tk
 import ttkbootstrap as ttk
 
 from .acl_editor import AclEditor
+from .workspace import mark_report
 
 
 def open_text_field(app, source, title, *, numbered=False):
@@ -90,7 +91,10 @@ class TextWindow:
                 self.text.delete("1.0", "end")
                 self.text.insert("1.0", value)
                 if self.readonly:
+                    if getattr(self.source, "report", False):
+                        mark_report(self.text, value)
                     self.text.configure(state="disabled")
+                    self.text.yview_moveto(0)
                 self.text.edit_modified(False)
             self.source.edit_modified(False)
         finally:
