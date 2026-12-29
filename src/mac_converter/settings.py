@@ -6,8 +6,17 @@ from pathlib import Path
 import tempfile
 
 
-THEMES = {"day": "Дневная", "night": "Ночная", "linen": "Лён", "graphite": "Графит"}
-DARK_THEMES = ("night", "graphite")
+THEMES = {
+    "day": "Дневная",
+    "night": "Ночная",
+    "linen": "Лён",
+    "graphite": "Графит",
+    "scheme": "Схема",
+    "topology": "Топология",
+}
+DARK_THEMES = ("night", "graphite", "topology")
+THEME_PAIRS = (("day", "night"), ("linen", "graphite"), ("scheme", "topology"))
+THEME_TOGGLE = {a: b for pair in THEME_PAIRS for a, b in (pair, pair[::-1])}
 
 
 def default_settings_path() -> Path:

@@ -860,12 +860,13 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                             (5, "1406"),
                             (6, "1408"),
                             (7, "1388"),
+                            (8, "1410"),
                         ):
                             select_choice(3, profile)
                             copy_tool(f"TCP MSS: {mss}", "Размер кадра включает FCS")
                         save_screenshot(hwnd, Path("smoke-results/mtu-profiles-night.png"))
                         checks.append(
-                            "MTU EXE presets: IP-in-IP, GRE, WireGuard, VXLAN, ESP, OpenVPN UDP AEAD and L2TP/IPsec"
+                            "MTU EXE presets: IP-in-IP, GRE, WireGuard, VXLAN, ESP, OpenVPN UDP AEAD, L2TP/IPsec and Geneve"
                         )
 
                         keys(0x11, ord("4"))
@@ -1111,6 +1112,17 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                         checks.append(
                             "ACL EXE: large editor opens, accepts clean paste and keeps edits on Escape"
                         )
+
+                        def dismiss_missing_groups():
+                            title = "Группы ACL - Network Tools"
+                            prompt = wait_until(lambda: find_window(isolated.resolve(), title))
+                            user32.SetForegroundWindow(prompt)
+                            wait_until(lambda: user32.GetForegroundWindow() == prompt)
+                            keys(0x1B)
+                            wait_until(lambda: not find_window(isolated.resolve(), title))
+                            user32.SetForegroundWindow(hwnd)
+                            wait_until(lambda: user32.GetForegroundWindow() == hwnd)
+
                         paste_control(
                             7,
                             "\n".join(
@@ -1118,7 +1130,7 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                                 + ["200 permit udp object-group CONFERENCE_NET eq 8801 any"]
                             ),
                         )
-                        time.sleep(0.3)
+                        dismiss_missing_groups()
                         assert_invalid_copy()
                         focus_control(9)
                         keys(0x20)
@@ -1180,6 +1192,7 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                             "200 permit udp object-group CONFERENCE_NET eq 8801 object-group SERVERS\n"
                             "300 deny ip any any",
                         )
+                        dismiss_missing_groups()
                         paste_control(
                             10,
                             "10 permit udp object-group SERVERS eq 9000 object-group CONFERENCE_NET eq 8801\n"
@@ -1199,7 +1212,7 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                             keys(0x20)
                             objects_window = wait_until(
                                 lambda: find_window(
-                                    isolated.resolve(), "IP-группы ACL - Network Tools"
+                                    isolated.resolve(), "Группы ACL - Network Tools"
                                 )
                             )
                             user32.SetForegroundWindow(objects_window)
@@ -1225,7 +1238,7 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                             keys(0x1B)
                             wait_until(
                                 lambda: not find_window(
-                                    isolated.resolve(), "IP-группы ACL - Network Tools"
+                                    isolated.resolve(), "Группы ACL - Network Tools"
                                 )
                             )
                             user32.SetForegroundWindow(hwnd)

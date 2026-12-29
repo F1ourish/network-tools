@@ -38,6 +38,28 @@ def ui(size=10, bold=False):
 
 
 def palette(style):
+    if style == "scheme":
+        return dict(
+            palette("day"),
+            bg="#f6fbff",
+            field="#e9f3fb",
+            ink="#103151",
+            accent="#085d91",
+            soft="#d7effb",
+            border="#bed7e6",
+            hover="#d8eaf7",
+        )
+    if style == "topology":
+        return dict(
+            palette("night"),
+            bg="#102434",
+            field="#0a1927",
+            ink="#ebf8ff",
+            accent="#69e1ef",
+            soft="#114253",
+            border="#295067",
+            hover="#1c4056",
+        )
     if style == "linen":
         return dict(
             palette("day"),
@@ -205,7 +227,7 @@ class Workspace:
             textvariable=app.theme_label,
             values=tuple(THEMES.values()),
             state="readonly",
-            width=9,
+            width=11,
         )
         app.theme_selector.grid(row=0, column=3)
         app.theme_selector.bind("<<ComboboxSelected>>", app._theme_selected)
@@ -375,9 +397,22 @@ class Workspace:
         s.configure("Treeview", rowheight=font.nametofont("TkDefaultFont").metrics("linespace") + 9)
         style = self.app.theme.get()
         self.shell.configure(bg=p["bg"])
-        self.header.theme(style, {"linen": "#e7e4d8", "graphite": "#2d343d"}.get(style, p["bg"]))
+        self.header.theme(
+            style,
+            {
+                "linen": "#e7e4d8",
+                "graphite": "#2d343d",
+                "scheme": "#e1f1fc",
+                "topology": "#102e43",
+            }.get(style, p["bg"]),
+        )
         self.header.itemconfigure(self.heading, fill=p["ink"])
-        self.nav = {"linen": "#203b3a", "graphite": "#171c24"}.get(style, NAV)
+        self.nav = {
+            "linen": "#203b3a",
+            "graphite": "#171c24",
+            "scheme": "#123452",
+            "topology": "#091b2b",
+        }.get(style, NAV)
         self.rail.configure(bg=self.nav)
         self.brand.configure(bg=self.nav, fg="white")
         self.divider.configure(bg="#2b3c53")

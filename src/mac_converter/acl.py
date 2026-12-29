@@ -5,7 +5,16 @@ from ipaddress import IPv4Address
 import re
 
 from .network import InvalidNetworkInput, ipv4_address
-from .acl_objects import NetworkGroup, cli_payload, parse_object_groups
+from .acl_conditions import AddressCondition, PortCondition, OPERATORS, PORTS, port_number
+from .acl_objects import (
+    AddressGroup,
+    GroupCatalog,
+    GroupRef,
+    NetworkGroup,
+    PortGroup,
+    cli_payload,
+    parse_group_catalog,
+)
 
 PROTOCOLS = {
     "icmp": 1,
@@ -20,31 +29,6 @@ PROTOCOLS = {
     "ospf": 89,
     "pim": 103,
 }
-PORTS = {
-    "ftp-data": 20,
-    "ftp": 21,
-    "ssh": 22,
-    "telnet": 23,
-    "smtp": 25,
-    "domain": 53,
-    "bootps": 67,
-    "bootpc": 68,
-    "tftp": 69,
-    "www": 80,
-    "http": 80,
-    "pop3": 110,
-    "ntp": 123,
-    "imap": 143,
-    "snmp": 161,
-    "snmptrap": 162,
-    "bgp": 179,
-    "https": 443,
-    "isakmp": 500,
-    "syslog": 514,
-    "ldaps": 636,
-    "non500-isakmp": 4500,
-}
-OPERATORS = {"eq", "neq", "lt", "gt", "range"}
 COUNTER = re.compile(r"\s+\(\s*[0-9]+\s+match(?:es)?\s*\)\s*$", re.I)
 
 
@@ -62,14 +46,34 @@ def normalize_acl_paste(value: str) -> str:
     return "\n".join(cleaned)
 
 
+class MissingNetworkGroup(InvalidNetworkInput):
+    def __init__(self, name):
+        self.ref = GroupRef("object-group", name)
+        super().__init__(
+            f"Не задан состав object-group '{name}'. "
+            f"Получить состав на Cisco: show object-group {name}. "
+            "Откройте «Группы ACL» и вставьте определение группы с её адресами."
+        )
+
+
 class AclSyntaxError(InvalidNetworkInput):
     def __init__(self, line, rule, detail, side=None, label=None):
-        self.line, self.rule, self.detail, self.side = line, rule, str(detail), side
+        self.missing_group = (
+            detail.ref
+            if isinstance(detail, MissingNetworkGroup)
+            else getattr(detail, "missing_group", None)
+        )
+        self.line, self.rule, self.detail, self.side = (
+            line,
+            rule,
+            getattr(detail, "detail", str(detail)),
+            side,
+        )
         self.label = label or (("ACL запроса", "ACL ответа")[side] if side is not None else "")
         sequence = re.match(r"([0-9]+)\s", rule)
         label = f" (sequence {sequence[1]})" if sequence else ""
         prefix = f"{self.label}: " if self.label else ""
-        super().__init__(f"{prefix}Строка {line}{label}: {detail}\nПравило: {rule[:300]}")
+        super().__init__(f"{prefix}Строка {line}{label}: {self.detail}\nПравило: {rule[:300]}")
 
 
 ICMP_NAMES = {
@@ -86,49 +90,6 @@ ICMP_NAMES = {
     "mask-reply",
     "packet-too-big",
 }
-
-
-def port_number(text: str) -> int:
-    if text.lower() in PORTS:
-        return PORTS[text.lower()]
-    if re.fullmatch(r"[0-9]{1,5}", text) and int(text) <= 65535:
-        return int(text)
-    raise InvalidNetworkInput(f"Порт '{text}': нужен номер 0-65535 или поддерживаемое имя сервиса.")
-
-
-@dataclass(frozen=True)
-class AddressCondition:
-    base: int = 0
-    wildcard: int = 0xFFFFFFFF
-
-    def matches(self, address: IPv4Address) -> bool:
-        return not ((int(address) ^ self.base) & (self.wildcard ^ 0xFFFFFFFF))
-
-
-@dataclass(frozen=True)
-class PortCondition:
-    operator: str
-    first: int
-    last: int = 0
-    additional: tuple[int, ...] = ()
-
-    def matches(self, port: int) -> bool:
-        if self.operator == "eq":
-            return port == self.first or port in self.additional
-        if self.operator == "neq":
-            return port != self.first and port not in self.additional
-        if self.operator == "lt":
-            return port < self.first
-        if self.operator == "gt":
-            return port > self.first
-        return self.first <= port <= self.last
-
-
-@dataclass(frozen=True)
-class PortGroup:
-    """A reference alone does not tell us which ports belong to this group."""
-
-    name: str
 
 
 @dataclass(frozen=True)
@@ -193,47 +154,54 @@ def make_flow(
 class Rule:
     action: str
     protocol: int | None
-    source: AddressCondition | NetworkGroup
-    destination: AddressCondition | NetworkGroup
-    source_port: PortCondition | PortGroup | None
-    destination_port: PortCondition | PortGroup | None
+    source: AddressCondition | NetworkGroup | AddressGroup | GroupRef
+    destination: AddressCondition | NetworkGroup | AddressGroup | GroupRef
+    source_port: PortCondition | PortGroup | GroupRef | None
+    destination_port: PortCondition | PortGroup | GroupRef | None
     established: bool
     line: int
     sequence: int | None
     original: str
 
+    @property
+    def unresolved(self):
+        return tuple(
+            dict.fromkeys(
+                test
+                for test in (self.source, self.source_port, self.destination, self.destination_port)
+                if isinstance(test, GroupRef)
+            )
+        )
+
     def match(self, flow: Flow) -> tuple[bool | None, str]:
         if self.protocol is not None and self.protocol != flow.protocol:
-            return False, ""
-        if not self.source.matches(flow.source) or not self.destination.matches(flow.destination):
             return False, ""
         if self.established and not flow.ack_or_rst:
             return False, ""
         missing = []
-        unknown_groups = []
-        for label, condition, port in (
+        checks = (
+            ("источника", self.source, flow.source),
+            ("назначения", self.destination, flow.destination),
             ("источника", self.source_port, flow.source_port),
             ("назначения", self.destination_port, flow.destination_port),
-        ):
-            if condition is None:
+        )
+        for label, condition, value in checks:
+            if condition is None or isinstance(condition, GroupRef):
                 continue
-            if isinstance(condition, PortGroup):
-                unknown_groups.append(condition.name)
-            elif port is None:
+            if value is None:
                 missing.append(label)
-            elif not condition.matches(port):
+            elif not condition.matches(value):
                 return False, ""
-        if unknown_groups:
-            return None, "Неизвестен состав portgroup " + ", ".join(unknown_groups) + "."
+        unknown = self.unresolved
+        if unknown:
+            names = ", ".join(f"{r.kind} {r.name}" for r in unknown)
+            return None, f"Неизвестен состав {names}. Откройте «Группы ACL»."
         if missing:
             return None, "Неизвестен порт " + " и ".join(missing) + "."
         details = ["Первое совпадение по порядку правил."]
-        for condition, address, label in (
-            (self.source, flow.source, "источника"),
-            (self.destination, flow.destination, "назначения"),
-        ):
-            if isinstance(condition, NetworkGroup):
-                details.append(condition.match_text(address, label))
+        for label, condition, value in checks:
+            if isinstance(condition, (NetworkGroup, AddressGroup, PortGroup)):
+                details.append(condition.match_text(value, label))
         return True, " ".join(details)
 
 
@@ -247,7 +215,7 @@ class _Tokens:
     def __init__(self, words, object_groups, nxos=False):
         self.nxos = nxos
         self.words = words
-        self.object_groups = object_groups
+        self.catalog = object_groups
         self.position = 0
 
     def peek(self):
@@ -260,20 +228,25 @@ class _Tokens:
         self.position += 1
         return word
 
+    def reference(self, kind):
+        if not self.peek():
+            raise InvalidNetworkInput(f"Укажите имя {kind}.")
+        ref = GroupRef(kind, self.words[self.position])
+        self.take()
+        return self.catalog.nexus.get(ref, ref)
+
     def address(self, *, standard=False):
         word = self.take()
+        if self.nxos and word == "addrgroup":
+            return self.reference(word)
         if word == "object-group":
             if standard:
                 raise InvalidNetworkInput("IP-группы поддерживаются в extended ACL.")
             name = self.words[self.position] if self.position < len(self.words) else "?"
             self.take()
-            if name not in self.object_groups:
-                raise InvalidNetworkInput(
-                    f"Не задан состав object-group '{name}'. "
-                    f"Получить состав на Cisco: show object-group {name}. "
-                    "Откройте «IP-группы» и вставьте определение группы с её адресами."
-                )
-            return self.object_groups[name]
+            if name not in self.catalog.networks:
+                raise MissingNetworkGroup(name)
+            return self.catalog.networks[name]
         if word == "any":
             return AddressCondition()
         if word == "host":
@@ -291,11 +264,7 @@ class _Tokens:
     def port(self):
         if self.nxos and self.peek() == "portgroup":
             self.take()
-            if not self.peek():
-                raise InvalidNetworkInput("Укажите имя portgroup.")
-            name = self.words[self.position]
-            self.take()
-            return PortGroup(name)
+            return self.reference("portgroup")
         if self.peek() not in OPERATORS:
             return None
         operator = self.take()
@@ -325,9 +294,16 @@ def _kind_for_number(name):
     raise InvalidNetworkInput("Номер IPv4 ACL должен быть 1-99, 100-199, 1300-1999 или 2000-2699.")
 
 
-def parse_acl(value: str, *, object_groups: dict[str, NetworkGroup] | None = None) -> Acl:
+def parse_acl(
+    value: str, *, object_groups: dict[str, NetworkGroup] | GroupCatalog | None = None
+) -> Acl:
     if len(value.encode("utf-8")) > 1_000_000 or len(value.splitlines()) > 10000:
         raise InvalidNetworkInput("Допускается до 10000 строк и 1 МБ текста ACL.")
+    catalog = (
+        object_groups
+        if isinstance(object_groups, GroupCatalog)
+        else GroupCatalog(object_groups or {}, {})
+    )
     rules, sequences = [], set()
     name, kind = "", None
     nxos = False
@@ -341,7 +317,9 @@ def parse_acl(value: str, *, object_groups: dict[str, NetworkGroup] | None = Non
         try:
             config = re.fullmatch(r"ip access-list (standard|extended) (\S+)", text, re.I)
             shown = re.fullmatch(r"(Standard|Extended) IP access list (\S+)", text, re.I)
-            nexus = re.fullmatch(r"IPV4\s+ACL\s+(\S+)", text, re.I)
+            nexus = re.fullmatch(r"(?:IPV4\s+ACL|ip\s+access-list)\s+(\S+)", text, re.I)
+            if nexus and words[0].lower() == "ip" and nexus[1].lower() in ("standard", "extended"):
+                raise InvalidNetworkInput("Укажите имя ACL после standard или extended.")
             if nexus:
                 if name or kind or sequences:
                     raise InvalidNetworkInput("В одно поле вставляйте один список ACL.")
@@ -386,7 +364,9 @@ def parse_acl(value: str, *, object_groups: dict[str, NetworkGroup] | None = Non
                 raise InvalidNetworkInput("Неполное правило.")
             if words[0].lower() == "remark":
                 continue
-            tokens = _Tokens(words, object_groups or {}, nxos)
+            # A single ACE copied without its header may still use explicit Nexus keywords.
+            nexus_group = not name and any(w.lower() in ("portgroup", "addrgroup") for w in words)
+            tokens = _Tokens(words, catalog, nxos or nexus_group)
             action = tokens.take()
             if action not in ("permit", "deny"):
                 raise InvalidNetworkInput(
@@ -570,8 +550,11 @@ def _conversation(
         [] if reverse_absent else [reverse_value]
     )
     groups = (
-        parse_object_groups(object_group_value)
-        if any(re.search(r"\bobject-group\b", value, re.I) for value in active_values)
+        parse_group_catalog(object_group_value)
+        if any(
+            re.search(r"\b(?:object-group|addrgroup|portgroup)\b", value, re.I)
+            for value in active_values
+        )
         else {}
     )
 
@@ -579,7 +562,7 @@ def _conversation(
         try:
             return parse_acl(value, object_groups=groups)
         except AclSyntaxError as error:
-            raise AclSyntaxError(error.line, error.rule, error.detail, side, labels[side]) from None
+            raise AclSyntaxError(error.line, error.rule, error, side, labels[side]) from None
         except InvalidNetworkInput as error:
             raise InvalidNetworkInput(f"{labels[side]}: {error}") from None
 
@@ -682,7 +665,7 @@ def interface_report(
         )
     except AclSyntaxError as error:
         raise AclSyntaxError(
-            error.line, error.rule, error.detail, order[error.side], error.label
+            error.line, error.rule, error, order[error.side], error.label
         ) from None
     location = "источника" if interface_at_source else "назначения"
     return replace(report, text=f"Интерфейс Cisco: со стороны {location}.\n\n{report.text}")

@@ -14,6 +14,7 @@ PPPoE не уменьшается повторно. Для PPPoE с IP MTU 1500 
 | GRE | Внешний IP 20/40 + GRE 4; checksum/key/sequence по 4 |
 | WireGuard | Внешний IP 20/40 + UDP 8 + data header 16 + Poly1305 tag 16 |
 | VXLAN | Внешний IP 20/40 + UDP 8 + VXLAN 8 + внутренний Ethernet 14 + VLAN 0/4/8 |
+| Geneve | Внешний IP + UDP 8 + Geneve 8 + опции 0–252 с шагом 4 + внутренний Ethernet 14 + VLAN 0/4/8 |
 | ESP tunnel | Внешний IP 20/40 + SPI/sequence 8 + IV + trailer 2 + padding + ICV/tag |
 | ESP transport | Исходный IP входит в исходную длину; encrypted payload без него, остальные поля ESP |
 | OpenVPN UDP AEAD | Внешний IP 20/40 + UDP 8 + DATA_V1 1 / DATA_V2 4 + Packet ID 4 + tag 16; TAP добавляет Ethernet/VLAN |
@@ -36,7 +37,29 @@ L2TP без Offset, выбранный PPP header отражает фактич�
 фиксированные IP 20/40 и TCP 20; опции уменьшают payload отдельно. MTU пути не
 измеряется. Для IPv6 MTU ниже 1280 выводится предупреждение.
 
-Источники:
+### Пакет, DF и TLS 1.3
+
+- MPLS добавляет 4 Б на метку. При известном IP MTU растёт кадр. При фиксированном L2 уменьшается IP MTU.
+- Поле пакета включает заголовки внутреннего IP. DF занимает 0 дополнительных байт. При превышении внутреннего MTU IPv4 с DF=1 требует уменьшить пакет, с DF=0 возможна фрагментация. В IPv6 маршрутизатор возвращает Packet Too Big. Получение ICMP зависит от сети.
+- Это оценка на границе внутреннего интерфейса. Политика переноса DF во внешний туннель, реальная доставка ICMP, MSS удалённой стороны и измерение PMTU не моделируются.
+- Опции TCP и IP уменьшают место для данных в сегменте. Для UDP и ICMP Echo из внутреннего MTU вычитаются IP с опциями и 8 Б. В ESP transport опции IP считаются расположенными перед ESP.
+- TLS 1.3 поверх TCP. Для одной записи без padding с тегом 16 Б вычитаются 5 + 1 + 16 Б из данных сегмента, предел содержимого 16384 Б.
+- Модель ClientHello включает одну запись и одну группу. База включает заголовки записи и Handshake, исключает всё расширение key_share. К базе прибавляются 10 Б и клиентский key_exchange. В ServerHello расширение занимает 8 Б плюс серверный key_exchange. Не моделируются сертификаты, повторный Hello, QUIC и согласованные меньшие лимиты записей.
+
+| Группа | Клиент, Б | Сервер, Б |
+| --- | ---: | ---: |
+| X25519 | 32 | 32 |
+| X25519MLKEM768 | 1216 | 1120 |
+| SecP256r1MLKEM768 | 1249 | 1153 |
+| SecP384r1MLKEM1024 | 1665 | 1665 |
+
+Для X25519MLKEM768 с примерной базой 300 Б получится 1526 Б. При IPv4 MTU 1500 и MSS 1460 потребуется минимум два сегмента. Это сегментация TCP. Фрагментация IP может не понадобиться.
+
+### Источники
+
+- [TLS 1.3](https://www.rfc-editor.org/rfc/rfc9846.html), [гибридные группы](https://www.rfc-editor.org/rfc/rfc10024.html)
+- [TCP](https://www.rfc-editor.org/rfc/rfc9293.html), [PMTUD IPv4](https://www.rfc-editor.org/rfc/rfc1191.html), [PMTUD IPv6](https://www.rfc-editor.org/rfc/rfc8201.html)
+- [MPLS](https://www.rfc-editor.org/rfc/rfc3032.html), [Geneve](https://www.rfc-editor.org/rfc/rfc8926.html)
 
 - [Cisco, MTU и VLAN](https://www.cisco.com/c/en/us/support/docs/switches/catalyst-9500-series-switches/217233-troubleshoot-mtu-on-catalyst-9000-series.html)
 - [PPPoE RFC 2516](https://www.rfc-editor.org/rfc/rfc2516.html), [PPPoE MTU RFC 4638](https://www.rfc-editor.org/rfc/rfc4638.html)
@@ -97,9 +120,19 @@ eq www 443 сопоставляет 80 или 443; neq 22 3389 исключае�
 
 Номера слева - физические строки вставленного текста, sequence - номера правил.
 Вставка убирает пробелы по краям и Cisco counters, оставляя пустые строки.
-### Состав IP-групп
+### Группы NX-OS
 
-«IP-группы» открывает общий для обеих ACL редактор. Вставить вывод
+Вставьте в «Группы ACL» блоки `object-group ip port ИМЯ` с eq, neq, lt, gt, range
+или `object-group ip address ИМЯ` с host, префиксом или wildcard. Номера строк необязательны.
+Участники объединяются по ИЛИ, адрес и порт проверяются независимо для обеих сторон.
+Слово `addrgroup` ссылается на адреса, `portgroup` на порты. Тип и регистр имени важны.
+Для списка без заголовка выберите группу и «Вставить состав». Номер порта можно дать отдельной строкой.
+Окно появляется при нехватке данных для решения. Escape откладывает ввод.
+[Синтаксис Cisco NX-OS](https://netascode.cisco.com/docs/data_models/nxos/security/object_group/).
+
+### Состав IP-групп IOS
+
+«Группы ACL» открывает общий для обеих ACL редактор. Вставить вывод
 `show object-group` / `show object-group <name>` либо конфигурацию:
 
 ```text

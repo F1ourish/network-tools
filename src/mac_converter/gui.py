@@ -14,7 +14,15 @@ from ttkbootstrap.widgets import ToolTip
 from . import __version__
 from .acl import AclSyntaxError, interface_report, make_flow, normalize_acl_paste
 from .acl_editor import AclEditor, AutoScrollbar
-from .acl_objects import ObjectGroupSyntaxError, normalize_object_paste, parse_object_groups
+from .acl_objects import (
+    HEADERS,
+    GroupRef,
+    ObjectGroupSyntaxError,
+    group_paste,
+    missing_groups,
+    normalize_object_paste,
+    parse_group_catalog,
+)
 from .clipboard import ClipboardUnavailable, clear_if_matches
 from .cme_gui import CMEPanel
 from .help_content import TOOL_HELP
@@ -47,8 +55,8 @@ from .network import (
     lookup_routes,
     prefix_from_mask,
 )
-from .mtu import BASES, CIPHERS, PROFILES, MtuOptions, calculate_mtu
-from .settings import ThemeSettings, THEMES, DARK_THEMES
+from .mtu import BASES, CIPHERS, PROFILES, TLS_SHARES, MtuOptions, calculate_mtu
+from .settings import ThemeSettings, THEMES, DARK_THEMES, THEME_TOGGLE
 from .workspace import Workspace, Results, ui, palette, mark_report, report_theme, icon
 
 IPV4_MASK_CHOICES = tuple(f"/{prefix} - {IPv4Network((0, prefix)).netmask}" for prefix in range(33))
@@ -131,6 +139,9 @@ class MacConverterApp(CMEPanel):
         self.acl_objects_window = None
         self.acl_objects_editor = None
         self.acl_objects_value = ""
+        self._acl_prompt_job = None
+        self._acl_dismissed = set()
+        self.acl_missing = ()
         self.mtu_calculation = None
         self.status = tk.StringVar(root, value="Ready")
 
@@ -616,6 +627,8 @@ class MacConverterApp(CMEPanel):
         self.mtu_l2tp_length = tk.BooleanVar(self.root, value=False)
         self.mtu_l2tp_sequence = tk.BooleanVar(self.root, value=False)
         self.mtu_ppp_header = tk.StringVar(self.root, value="4")
+        self.mtu_mpls = tk.StringVar(self.root, value="0")
+        self.mtu_geneve = tk.StringVar(self.root, value="0")
         self.mss_error = tk.StringVar(self.root)
         self.mtu_controls = {}
 
@@ -642,14 +655,26 @@ class MacConverterApp(CMEPanel):
         self.overhead_entry = self._field(inputs, "Дополнительно, байт", self.overhead_value, 2)
         inputs = row(2)
         choice(inputs, "VLAN · 0 / 802.1Q / QinQ", self.mtu_vlan_tags, 0, ("0", "1", "2"))
-        ttk.Checkbutton(inputs, text="PPPoE (6 + PPP 2 байта)", variable=self.mtu_pppoe).grid(
-            row=0, column=1, columnspan=2, sticky="w", padx=12
+        tags = ttk.Frame(inputs)
+        tags.grid(row=0, column=1, sticky="w", padx=10)
+        ppp = ttk.Checkbutton(tags, text="PPPoE", variable=self.mtu_pppoe)
+        ppp.pack(side="left")
+        ToolTip(ppp, text="PPPoE + PPP занимают 8 Б в кадре.")
+        ttk.Label(tags, text="MPLS").pack(side="left", padx=(10, 5))
+        mpls = ttk.Combobox(
+            tags, textvariable=self.mtu_mpls, values=tuple(range(17)), width=3, state="readonly"
+        )
+        mpls.pack(side="left")
+        ToolTip(mpls, text="Число меток. Каждая добавляет 4 Б к кадру.")
+        ToolTip(
+            self.mtu_controls["VLAN · 0 / 802.1Q / QinQ"],
+            text="Один тег добавляет 4 Б. QinQ добавляет два тега.",
         )
         advanced = ttk.Frame(page)
         advanced.grid(row=3, column=0, sticky="ew")
         advanced.columnconfigure(0, weight=1)
         self.mtu_advanced = {}
-        for profile in ("gre", "vxlan", "ipsec", "openvpn", "l2tp"):
+        for profile in ("gre", "vxlan", "ipsec", "openvpn", "l2tp", "geneve"):
             frame = ttk.Frame(advanced)
             frame.grid(row=0, column=0, sticky="ew", pady=(0, 12))
             for column in range(3):
@@ -673,6 +698,10 @@ class MacConverterApp(CMEPanel):
             0,
             ("0", "1", "2"),
         )
+        frame = self.mtu_advanced["geneve"]
+        choice(frame, "VLAN внутри Geneve", self.mtu_inner_tags, 0, ("0", "1", "2"))
+        geneve = choice(frame, "Опции Geneve, Б", self.mtu_geneve, 1, tuple(range(0, 253, 4)))
+        ToolTip(geneve, text="Метаданные идут после базового заголовка Geneve в 8 Б.")
         frame = self.mtu_advanced["ipsec"]
         choice(frame, "ESP mode", self.mtu_esp_mode, 0, ("tunnel", "transport"))
         choice(frame, "ESP cipher / integrity", self.mtu_esp_cipher, 1, tuple(CIPHERS))
@@ -694,6 +723,99 @@ class MacConverterApp(CMEPanel):
             ("L2TP Sequence (+4)", self.mtu_l2tp_sequence),
         ):
             ttk.Checkbutton(options, text=label, variable=variable).pack(anchor="w")
+        self.mtu_packet_mode = tk.BooleanVar(self.root, value=False)
+        self.mtu_probe = tk.StringVar(self.root, value="1500")
+        self.mtu_df = tk.BooleanVar(self.root, value=True)
+        self.mtu_ip_options = tk.StringVar(self.root, value="0")
+        self.mtu_tcp_options = tk.StringVar(self.root, value="0")
+        self.mtu_tls = tk.StringVar(self.root, value="Выключен")
+        self.mtu_hello = tk.StringVar(self.root, value="300")
+        self.mtu_packet_toggle = ttk.Checkbutton(
+            inputs, text="Пакет, DF и TLS 1.3", variable=self.mtu_packet_mode
+        )
+        self.mtu_packet_toggle.grid(row=0, column=2, sticky="w")
+        ToolTip(
+            self.mtu_packet_toggle,
+            text="Проверить размер внутреннего IP-пакета и оценить рукопожатие TLS поверх TCP.",
+        )
+        self.mtu_packet_box = ttk.Frame(advanced)
+        self.mtu_packet_box.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        for col in range(3):
+            self.mtu_packet_box.columnconfigure(col, weight=1, uniform="packet")
+
+        def compact(label, variable, col, line, hint, values=None):
+            field = ttk.Frame(self.mtu_packet_box)
+            field.grid(row=line, column=col, sticky="ew", padx=(0, 10), pady=(0, 7))
+            field.columnconfigure(0, weight=1)
+            caption = ttk.Label(field, text=label, font=ui(10, True))
+            caption.grid(row=0, column=0, sticky="w", pady=(0, 4))
+            if values:
+                entry = ttk.Combobox(
+                    field, textvariable=variable, values=values, state="readonly", width=15
+                )
+            else:
+                entry = ttk.Entry(field, textvariable=variable, width=10)
+                self._bind_selection(entry)
+            entry.grid(row=1, column=0, sticky="ew")
+            for target in (caption, entry):
+                ToolTip(target, text=hint, delay=300)
+            return entry
+
+        compact(
+            "IP-пакет целиком, Б",
+            self.mtu_probe,
+            0,
+            0,
+            "С заголовком IP. Сравнение с внутренним MTU, без отправки пакета.",
+        )
+        compact(
+            "Опции IP / расширения, Б",
+            self.mtu_ip_options,
+            1,
+            0,
+            "Дополнительные заголовки внутри IP-пакета уменьшают место для TCP и UDP.",
+        )
+        compact(
+            "Опции TCP, Б",
+            self.mtu_tcp_options,
+            2,
+            0,
+            "Например, 12 Б для Timestamp с выравниванием. Уменьшают место для данных.",
+        )
+        compact(
+            "TLS 1.3 · обмен ключами",
+            self.mtu_tls,
+            0,
+            1,
+            "ML-KEM увеличивает сообщения Hello. Обычно меняется число сегментов.",
+            ("Выключен", *TLS_SHARES),
+        )
+        self.mtu_base_entry = compact(
+            "ClientHello без key_share, Б",
+            self.mtu_hello,
+            1,
+            1,
+            "Пример 300 Б. Включите заголовки TLS и Handshake, исключите расширение key_share целиком.",
+        )
+        self.mtu_df_button = ttk.Checkbutton(
+            self.mtu_packet_box, text="DF · не фрагментировать", variable=self.mtu_df
+        )
+        self.mtu_df_button.grid(row=1, column=2, sticky="sw", pady=(0, 12))
+        ToolTip(self.mtu_df_button, text="IPv4, +0 Б. При превышении MTU нужен меньший пакет.")
+        self.mtu_ipv6_note = ttk.Label(
+            self.mtu_packet_box,
+            text="IPv6 · DF нет\nФрагментирует отправитель",
+            bootstyle="secondary",
+        )
+        self.mtu_ipv6_note.grid(row=1, column=2, sticky="w")
+        self.mtu_packet_status = tk.StringVar(self.root)
+        self.mtu_packet_label = ttk.Label(
+            self.mtu_packet_box,
+            textvariable=self.mtu_packet_status,
+            wraplength=730,
+            bootstyle="secondary",
+        )
+        self.mtu_packet_label.grid(row=2, column=0, columnspan=3, sticky="ew")
         ttk.Label(page, textvariable=self.mss_error, wraplength=730, bootstyle="danger").grid(
             row=4, column=0, sticky="ew", pady=(4, 4)
         )
@@ -735,6 +857,15 @@ class MacConverterApp(CMEPanel):
             self.mtu_l2tp_length,
             self.mtu_l2tp_sequence,
             self.mtu_ppp_header,
+            self.mtu_mpls,
+            self.mtu_geneve,
+            self.mtu_packet_mode,
+            self.mtu_probe,
+            self.mtu_df,
+            self.mtu_ip_options,
+            self.mtu_tcp_options,
+            self.mtu_tls,
+            self.mtu_hello,
         ):
             variable.trace_add("write", self._mss_update)
 
@@ -850,8 +981,9 @@ class MacConverterApp(CMEPanel):
     def _build_acl(self, page):
         page.rowconfigure(3, weight=1)
         page.rowconfigure(6, weight=1)
-        self.acl_objects_summary = tk.StringVar(self.root, value="IP-группы: не заданы")
+        self.acl_objects_summary = tk.StringVar(self.root, value="Группы не заданы")
         self.acl_objects_error = tk.StringVar(self.root)
+        self.acl_object_kind = tk.StringVar(self.root, value="object-group")
         self.acl_object_name = tk.StringVar(self.root)
         self.acl_source = tk.StringVar(self.root, value="192.0.2.10")
         self.acl_destination = tk.StringVar(self.root, value="198.51.100.20")
@@ -973,7 +1105,7 @@ class MacConverterApp(CMEPanel):
         self.acl_example_button.pack(side="left")
         ttk.Button(actions, text="Сброс ACL", command=self._acl_clear).pack(side="left", padx=5)
         self.acl_objects_button = ttk.Button(
-            actions, text="IP-группы", command=self.open_acl_objects
+            actions, text="Группы ACL", command=self.open_acl_objects
         )
         self.acl_objects_button.pack(side="left")
         self.acl_clean_button = ttk.Button(actions, text="Очистить вывод", command=self._acl_clean)
@@ -1173,88 +1305,198 @@ class MacConverterApp(CMEPanel):
         self._acl_flow_update()
 
     def _acl_objects_validate(self):
+        active = [
+            widget.get("1.0", "end-1c")
+            for widget, absent in zip(self.acl_inputs, self.acl_absent, strict=True)
+            if not absent.get()
+        ]
+        self.acl_missing = missing_groups(active, self.acl_objects_value)
+        if len(active) == 2:
+            self._acl_dismissed.intersection_update(self.acl_missing)
         if self.acl_objects_editor is not None:
             self.acl_objects_editor.show_error()
+            self._acl_refresh_choices()
         try:
-            groups = parse_object_groups(self.acl_objects_value)
+            groups = parse_group_catalog(self.acl_objects_value)
         except InvalidNetworkInput as error:
             self.acl_objects_error.set(str(error))
-            self.acl_objects_summary.set("IP-группы: исправьте состав")
+            self.acl_objects_summary.set("Группы ACL · исправьте состав")
             if isinstance(error, ObjectGroupSyntaxError) and self.acl_objects_editor is not None:
                 self.acl_objects_editor.show_error(error.line)
         else:
             self.acl_objects_error.set("")
-            self.acl_objects_summary.set(
-                f"IP-группы: {len(groups)}" if groups else "IP-группы: не заданы"
-            )
+            count = len(groups.networks) + len(groups.nexus)
+            summary = f"Групп загружено · {count}" if count else "Группы не заданы"
+            if self.acl_missing:
+                summary = f"Не хватает групп · {len(self.acl_missing)}"
+            self.acl_objects_summary.set(summary)
+
+    def _acl_refresh_choices(self, preferred=None):
+        refs = self.acl_missing
+        current = GroupRef(self.acl_object_kind.get(), self.acl_object_name.get())
+        self.acl_group_picker.configure(values=[f"{ref.kind}   {ref.name}" for ref in refs])
+        if refs:
+            self.acl_group_picker.grid()
+            selected = preferred if preferred in refs else current if current in refs else refs[0]
+            self.acl_group_picker.current(refs.index(selected))
+            if (
+                preferred
+                or not current.name
+                or (current in self._previous_missing and current not in refs)
+            ):
+                self._acl_select_missing()
+        else:
+            self.acl_group_picker.grid_remove()
+        self._previous_missing = refs
+
+    def _acl_select_missing(self, _event=None):
+        index = self.acl_group_picker.current()
+        if 0 <= index < len(self.acl_missing):
+            ref = self.acl_missing[index]
+            self.acl_object_kind.set(ref.kind)
+            self.acl_object_name.set(ref.name)
+
+    def _acl_prompt_groups(self, refs):
+        if self.acl_objects_window is not None:
+            return
+        wanted = next(
+            (ref for ref in refs if ref in self.acl_missing and ref not in self._acl_dismissed),
+            None,
+        )
+        if wanted is None:
+            return
+
+        def prompt():
+            self._acl_prompt_job = None
+            if self.notebook.index("current") == 4 and self.acl_objects_window is None:
+                self.open_acl_objects(preferred=wanted)
+
+        self._acl_prompt_job = self.root.after(500, prompt)
+
+    def _acl_cancel_prompt(self):
+        if self._acl_prompt_job is not None:
+            self.root.after_cancel(self._acl_prompt_job)
+            self._acl_prompt_job = None
+
+    def _acl_paste_group(self):
+        try:
+            raw = self.root.clipboard_get()
+        except tk.TclError:
+            self.acl_objects_error.set("Нет текста в буфере обмена.")
+            return
+        ref = GroupRef(self.acl_object_kind.get(), self.acl_object_name.get().strip())
+        try:
+            block = group_paste(raw, ref)
+        except InvalidNetworkInput as error:
+            self.acl_objects_error.set(str(error))
+            return
+        self._acl_append_group(block)
+
+    def _acl_append_group(self, block):
+        text = self.acl_objects_editor.text
+        value = text.get("1.0", "end-1c").rstrip()
+        self._set_acl_objects((value + "\n" if value else "") + block)
+        text.mark_set(tk.INSERT, "end-1c")
+        text.see(tk.INSERT)
+        text.focus_set()
 
     def _acl_objects_changed(self, event):
         self.acl_objects_value = event.widget.get("1.0", "end-1c")
         self._acl_modified(event)
 
-    def open_acl_objects(self):
+    def open_acl_objects(self, *, preferred=None):
+        self._acl_cancel_prompt()
         if self.acl_objects_window is not None:
             self.acl_objects_window.lift()
             self.acl_objects_window.after_idle(self.acl_objects_editor.text.focus_set)
             return "break"
         window = tk.Toplevel(self.root)
         self.acl_objects_window = window
-        window.title("IP-группы ACL - Network Tools")
-        window.geometry(
-            f"{max(700, self.root.winfo_screenwidth() - 60)}x{max(500, self.root.winfo_screenheight() - 100)}+20+20"
-        )
-        window.minsize(650, 450)
+        window.configure(bg=self.colors["bg"])
+        window.title("Группы ACL - Network Tools")
+        width = min(900, self.root.winfo_screenwidth() - 60)
+        height = min(590, self.root.winfo_screenheight() - 100)
+        x = max(0, (self.root.winfo_screenwidth() - width) // 2)
+        y = max(0, (self.root.winfo_screenheight() - height) // 2 - 20)
+        window.geometry(f"{width}x{height}+{x}+{y}")
+        window.minsize(680, 440)
         window.columnconfigure(0, weight=1)
         window.rowconfigure(2, weight=1)
+        intro = ttk.Frame(window, padding=12)
+        intro.grid(row=0, column=0, sticky="ew")
+        intro.columnconfigure(0, weight=1)
+        ttk.Label(intro, text="Группы для ACL in и out", font=ui(13, True)).grid(
+            row=0, column=0, sticky="w"
+        )
+        ttk.Label(intro, textvariable=self.acl_objects_summary, bootstyle="secondary").grid(
+            row=0, column=1, sticky="e"
+        )
+        self.acl_group_picker = ttk.Combobox(intro, state="readonly", width=33)
+        self.acl_group_picker.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.acl_group_picker.bind("<<ComboboxSelected>>", self._acl_select_missing)
         instructions = ttk.Label(
-            window,
-            text="Состав групп общий для ACL запроса и ответа. Вставьте вывод show object-group или блоки object-group network <имя>.\n"
-            "Объекты: host 192.0.2.10, 192.0.2.0/24, 192.0.2.0 255.255.255.0, any, group-object <имя>. Маска здесь - маска подсети, не wildcard.",
-            wraplength=max(600, self.root.winfo_screenwidth() - 100),
-            padding=12,
+            intro,
+            text="Вставьте блоки в любом порядке. Для списка без заголовка выберите тип, имя и «Вставить состав».\n"
+            "IOS · host или маска подсети. NX-OS · префикс или wildcard. Порты · 443, eq 80, range 8000 8099.",
+            wraplength=width - 24,
+            bootstyle="secondary",
         )
-        instructions.grid(row=0, column=0, sticky="ew")
-        window.bind(
-            "<Configure>",
-            lambda event: instructions.configure(wraplength=max(300, event.width - 24))
-            if event.widget is window
-            else None,
-        )
+        instructions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         naming = ttk.Frame(window, padding=(12, 0, 12, 8))
         naming.grid(row=1, column=0, sticky="ew")
-        ttk.Label(naming, text="Имя группы:").pack(side="left")
-        name_entry = ttk.Entry(naming, textvariable=self.acl_object_name, width=28)
-        name_entry.pack(side="left", padx=8)
+        naming.columnconfigure(1, weight=1)
+        ttk.Combobox(
+            naming,
+            textvariable=self.acl_object_kind,
+            values=tuple(HEADERS),
+            state="readonly",
+            width=15,
+        ).grid(row=0, column=0)
+        name_entry = ttk.Entry(naming, textvariable=self.acl_object_name, width=15)
+        name_entry.grid(row=0, column=1, sticky="ew", padx=8)
         self._bind_selection(name_entry)
-        references = re.findall(
-            r"\bobject-group\s+(\S+)",
-            "\n".join(widget.get("1.0", "end-1c") for widget in self.acl_inputs),
-            re.I,
+        self._previous_missing = ()
+        self._acl_refresh_choices(preferred or next(iter(self.acl_missing), None))
+        ttk.Button(naming, text="Добавить группу", command=self._acl_add_object_group).grid(
+            row=0, column=2
         )
-        if not self.acl_object_name.get() and references:
-            self.acl_object_name.set(references[0])
-        ttk.Button(naming, text="Добавить группу", command=self._acl_add_object_group).pack(
-            side="left"
+        self.acl_paste_group_button = ttk.Button(
+            naming, text="Вставить состав", style="Action.TButton", command=self._acl_paste_group
         )
-        ttk.Label(naming, textvariable=self.acl_objects_summary, bootstyle="secondary").pack(
-            side="right"
-        )
+        self.acl_paste_group_button.grid(row=0, column=3, padx=(8, 0))
         editor = AclEditor(self, window, height=24, changed=self._acl_objects_changed)
         self.acl_objects_editor = editor
         editor.text.paste_normalizer = normalize_object_paste
+
+        def paste_members(event):
+            # In an empty prompt Ctrl+V can accept the requested raw list directly.
+            if self.acl_missing and not event.widget.get("1.0", "end-1c").strip():
+                self._acl_paste_group()
+                return "break"
+            return self._paste(event.widget)
+
+        editor.text.bind("<<Paste>>", paste_members)
         editor.grid(row=2, column=0, sticky="nsew", padx=12)
         editor.set_text(self.acl_objects_value)
-        ttk.Label(
+        error_label = ttk.Label(
             window,
             textvariable=self.acl_objects_error,
             bootstyle="danger",
             wraplength=max(600, self.root.winfo_screenwidth() - 100),
-        ).grid(row=3, column=0, sticky="ew", padx=12, pady=(6, 0))
+        )
+        error_label.grid(row=3, column=0, sticky="ew", padx=12, pady=(6, 0))
+
+        def wrap(event):
+            if event.widget is window:
+                for label in (instructions, error_label):
+                    label.configure(wraplength=max(300, event.width - 30))
+
+        window.bind("<Configure>", wrap)
         controls = ttk.Frame(window, padding=12)
         controls.grid(row=4, column=0, sticky="ew")
         ttk.Button(
             controls,
-            text="Вставить группы",
+            text="Заменить всё",
             command=lambda: self._paste(editor.text, replace=True),
         ).pack(side="left")
         ttk.Button(
@@ -1268,6 +1510,7 @@ class MacConverterApp(CMEPanel):
 
         def close(_event=None):
             self.acl_objects_value = editor.text.get("1.0", "end-1c")
+            self._acl_dismissed.update(self.acl_missing)
             self.acl_objects_window = self.acl_objects_editor = None
             window.destroy()
             self._acl_flow_update()
@@ -1292,10 +1535,6 @@ class MacConverterApp(CMEPanel):
             return None
 
         window.bind("<Control-KeyPress>", focus_editor)
-        try:
-            window.state("zoomed")
-        except tk.TclError:
-            pass
         self._apply_theme()
         window.after_idle(editor.text.focus_set)
         self._acl_flow_update()
@@ -1312,11 +1551,8 @@ class MacConverterApp(CMEPanel):
         if not name or re.search(r"\s", name):
             self.acl_objects_error.set("Укажите имя группы без пробелов.")
             return
-        value = self.acl_objects_editor.text.get("1.0", "end-1c").rstrip()
-        self._set_acl_objects((value + "\n" if value else "") + f"object-group network {name}\n")
-        self.acl_objects_editor.text.mark_set(tk.INSERT, "end-1c")
-        self.acl_objects_editor.text.see(tk.INSERT)
-        self.acl_objects_editor.text.focus_set()
+        ref = GroupRef(self.acl_object_kind.get(), name)
+        self._acl_append_group(ref.header + "\n")
 
     def _toggle_wildcard(self):
         if self.acl_wildcard_visible.get():
@@ -1392,6 +1628,7 @@ class MacConverterApp(CMEPanel):
         self._show_acl_matches()
 
     def _acl_modified(self, event):
+        self._acl_cancel_prompt()
         if not event.widget.edit_modified():
             return
         event.widget.edit_modified(False)
@@ -1404,6 +1641,7 @@ class MacConverterApp(CMEPanel):
         self._acl_job = self.root.after(180, self._acl_flow_update)
 
     def _acl_flow_update(self, *_args):
+        self._acl_cancel_prompt()
         if self._acl_job is not None:
             self.root.after_cancel(self._acl_job)
             self._acl_job = None
@@ -1433,6 +1671,7 @@ class MacConverterApp(CMEPanel):
             )
         except InvalidNetworkInput as error:
             if isinstance(error, AclSyntaxError) and error.side is not None:
+                self._acl_prompt_groups((error.missing_group,))
                 self.acl_editors[error.side].show_error(error.line)
                 if error.side in self._acl_editor_windows:
                     self._acl_editor_windows[error.side][1].show_error(error.line)
@@ -1442,6 +1681,12 @@ class MacConverterApp(CMEPanel):
             self.acl_copy_button.state(["disabled"])
             return
         self.acl_flow_error.set("")
+        self._acl_prompt_groups(
+            ref
+            for decision in (result.request, result.response)
+            if decision and decision.allowed is None and decision.rule
+            for ref in decision.rule.unresolved
+        )
         self.acl_conclusion.set(result.conclusion)
         self.acl_stats.render(result.overview())
         self._show_acl_matches(result)
@@ -2154,11 +2399,7 @@ class MacConverterApp(CMEPanel):
             self.status.set("Ready")
 
     def toggle_theme(self, _event=None):
-        self.set_theme(
-            {"day": "night", "night": "day", "linen": "graphite", "graphite": "linen"}[
-                self.theme.get()
-            ]
-        )
+        self.set_theme(THEME_TOGGLE[self.theme.get()])
         return "break"
 
     def _apply_theme(self):
@@ -2364,6 +2605,20 @@ class MacConverterApp(CMEPanel):
 
     def _mss_update(self, *_args):
         profile = PROFILES.get(self.mtu_profile.get(), "")
+        packet_mode = self.mtu_packet_mode.get()
+        tls = self.mtu_tls.get() if packet_mode and self.mtu_tls.get() != "Выключен" else ""
+        if packet_mode:
+            self.mtu_packet_box.grid()
+        else:
+            self.mtu_packet_box.grid_remove()
+        if self.ip_version.get() == "IPv4":
+            self.mtu_df_button.grid()
+            self.mtu_ipv6_note.grid_remove()
+        else:
+            self.mtu_df_button.grid_remove()
+            self.mtu_ipv6_note.grid()
+        self.mtu_base_entry.state(["!disabled" if tls else "disabled"])
+        self.mtu_packet_status.set("")
         for key, frame in self.mtu_advanced.items():
             if key == profile:
                 frame.grid()
@@ -2377,6 +2632,8 @@ class MacConverterApp(CMEPanel):
                     raise InvalidNetworkInput("Размеры и overhead: целые неотрицательные числа.")
                 return int(text)
 
+            if packet_mode and self.mtu_probe.get().strip().lstrip("0") == "":
+                raise InvalidNetworkInput("Укажите размер IP-пакета с заголовком.")
             result = calculate_mtu(
                 MtuOptions(
                     size=integer(self.mtu_value),
@@ -2399,6 +2656,14 @@ class MacConverterApp(CMEPanel):
                     l2tp_length=self.mtu_l2tp_length.get(),
                     l2tp_sequence=self.mtu_l2tp_sequence.get(),
                     ppp_header=integer(self.mtu_ppp_header),
+                    mpls_labels=integer(self.mtu_mpls),
+                    geneve_options=integer(self.mtu_geneve) if profile == "geneve" else 0,
+                    probe=integer(self.mtu_probe) if packet_mode else 0,
+                    df=self.mtu_df.get(),
+                    tls_group=tls,
+                    hello_base=integer(self.mtu_hello) if tls else 300,
+                    ip_options=integer(self.mtu_ip_options) if packet_mode else 0,
+                    tcp_options=integer(self.mtu_tcp_options) if packet_mode else 0,
                 )
             )
         except (InvalidNetworkInput, KeyError) as error:
@@ -2413,6 +2678,13 @@ class MacConverterApp(CMEPanel):
                 else "Выберите параметры из списка."
             )
             return
+        status = result.packet_outcome()
+        if estimate := result.tls_estimate():
+            status += f"\nClientHello ≈ {estimate.client_hello} Б · минимум сегментов TCP: {estimate.segments} · данные TLS до {estimate.application} Б в одном сегменте."
+        self.mtu_packet_label.configure(
+            bootstyle="warning" if result.options.probe > result.inner_mtu else "secondary"
+        )
+        self.mtu_packet_status.set(status)
         self.mtu_calculation = result
         warnings = [
             line for line in result.explanation().splitlines() if line.startswith("ВНИМАНИЕ")
@@ -2430,6 +2702,7 @@ class MacConverterApp(CMEPanel):
                 [
                     f"{self.mtu_profile.get()} · {self.ip_version.get()} · расчёт без измерения Path MTU",
                     f"Внешний MTU {result.outer_mtu} Б · внутренний MTU {result.inner_mtu} Б · TCP MSS {result.mss} Б",
+                    *([status] if status else []),
                     *warnings,
                 ]
             ),

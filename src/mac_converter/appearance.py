@@ -34,9 +34,41 @@ def write_ico(path):
     app_badge().save(path, format="ICO", sizes=[(n, n) for n in ICON_SIZES])
 
 
-@lru_cache(maxsize=6)
+def _network_tile(base, scale):
+    """Repeat the off-tile links across both boundaries at the same angle."""
+    k = scale * 3
+    w, h = 232, 136
+    image = Image.new("RGB", (w * k, h * k), base)
+    draw = ImageDraw.Draw(image)
+    light = ImageColor.getrgb(base)[0] > 170
+    edge, ring, core = (
+        ("#bfdbe9", "#96c6db", "#77b4d2") if light else ("#1e4358", "#28627a", "#4393a3")
+    )
+    points = [(24, 19), (86, 38), (161, 18), (202, 54), (127, 90), (52, 110), (5, 76), (193, 123)]
+    links = [(0, 1), (1, 2), (2, 3), (3, 4), (1, 4), (4, 5), (5, 6), (0, 6), (4, 7), (3, 7)]
+    for xoff in (-w, 0, w):
+        for yoff in (-h, 0, h):
+
+            def xy(point):
+                return ((point[0] + xoff) * k, (point[1] + yoff) * k)
+
+            for a, b in links:
+                draw.line([xy(points[a]), xy(points[b])], edge, k)
+            for a, b in ((3, (w + 5, 76)), (5, (24, h + 19)), (7, (161, h + 18))):
+                draw.line([xy(points[a]), xy(b)], edge, k)
+    for i, (x, y) in enumerate(points):
+        if i in (1, 3, 5):
+            draw.ellipse(((x - 5) * k, (y - 5) * k, (x + 5) * k, (y + 5) * k), base, ring, k)
+        r = 2 if i in (1, 3, 5) else 2.5
+        draw.ellipse(((x - r) * k, (y - r) * k, (x + r) * k, (y + r) * k), core if r == 2 else ring)
+    return image.resize((w * scale, h * scale), Image.Resampling.LANCZOS)
+
+
+@lru_cache(maxsize=10)
 def surface_tile(style, base, scale):
-    """Repeat an 80px swatch. Controls, code and result text stay on solid surfaces."""
+    """Controls, code and results stay on solid surfaces."""
+    if style in ("scheme", "topology"):
+        return _network_tile(base, scale)
     rng = random.Random(2026)
     rgb = ImageColor.getrgb(base)
     offsets = []
@@ -65,7 +97,7 @@ class Surface(tk.Canvas):
 
     def theme(self, style, base):
         self.configure(bg=base)
-        if style in ("linen", "graphite"):
+        if style in ("linen", "graphite", "scheme", "topology"):
             scale = max(1, round(self.winfo_fpixels("1i") / 96))
             self.tile = ImageTk.PhotoImage(surface_tile(style, base, scale), master=self)
         else:
