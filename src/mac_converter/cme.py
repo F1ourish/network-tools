@@ -756,7 +756,7 @@ class SectionAvailability:
     last: int
     view: str = FREE_FIRST
 
-    def _dn_reason(self, tag):
+    def dn_reason(self, tag):
         if tag in self.config.dns:
             return "секция существует"
         if tag in self.config.referenced_dns:
@@ -780,7 +780,7 @@ class SectionAvailability:
         runs = []
         for start, stop in pairwise(sorted(cuts)):
             phone_free = start not in self.config.phones
-            dn_free = not self._dn_reason(start)
+            dn_free = not self.dn_reason(start)
             if phone_free:
                 status = "both" if dn_free else "phone"
             else:
@@ -818,10 +818,22 @@ class SectionAvailability:
     def free_dns(self):
         return sum(stop - start for start, stop, status in self._runs if status in ("both", "dn"))
 
+    def next_free(self, after: int, *, dn: bool) -> int | None:
+        """Cycle within the requested range, independent of filters or pagination."""
+        allowed = ("both", "dn" if dn else "phone")
+        first = None
+        for start, stop, status in self._runs:
+            if status in allowed:
+                if first is None:
+                    first = start
+                if after < stop - 1:
+                    return max(start, after + 1)
+        return first
+
     def row(self, tag):
         phone = self.config.phones.get(tag)
         phone_status = f"✗ {tag} - секция существует" if phone else f"✓ {tag} - секция не создана"
-        reason = self._dn_reason(tag)
+        reason = self.dn_reason(tag)
         dn_status = f"✗ {tag} - {reason}" if reason else f"✓ {tag} - секция не создана"
         mac = (phone.mac or "не указан") if phone else "-"
         return str(tag), phone_status, dn_status, mac

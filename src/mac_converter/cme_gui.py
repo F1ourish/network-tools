@@ -23,6 +23,7 @@ from .cme import (
     parse_config,
     section_availability,
 )
+from .cme_dialog import PhoneDialog
 from .cme_view import CMEReportView
 from .network import InvalidNetworkInput
 from .panels import expand_button, pane_split
@@ -54,6 +55,8 @@ ephone 760
 
 class CMEPanel:
     def _build_cme(self, page):
+        self.cme_model = "7942"
+        self.cme_dialog = None
         self._cme_job = None
         self.cme_config = self.cme_free_result = None
         self.cme_report_window = self.cme_expanded_output = None
@@ -228,6 +231,15 @@ class CMEPanel:
         self._cme_clear_result()
         self._cme_update_notes()
 
+    def open_phone_dialog(self, parent, tag):
+        view = self.cme_free_result
+        if not isinstance(view, SectionAvailability) or view.config is not self.cme_config:
+            return
+        if self.cme_dialog is None:
+            self.cme_dialog = PhoneDialog(self, parent, view, tag)
+        else:
+            self.cme_dialog.lift()
+
     def _cme_filter_control(self, parent):
         frame = ttk.Frame(parent)
         ttk.Label(frame, text="Показать:").pack(side="left", padx=(0, 5))
@@ -309,6 +321,8 @@ class CMEPanel:
         self.cme_notice.set(
             "Операция не выполнена. Причина и исправление - в «Замечаниях»."
             if error
+            else "Нажмите строку с ✓ или Enter, чтобы создать телефон. Ctrl и Shift выделяют строки."
+            if self._cme_rows
             else "Разделитель меняет высоту областей. Конфиг остаётся в памяти до очистки или закрытия."
         )
         if self.cme_notes_window is not None:
@@ -511,6 +525,8 @@ class CMEPanel:
             self._cme_syncing_input = False
         self._cancel_cme_job()
         self.cme_config = None
+        if self.cme_dialog is not None:
+            self.cme_dialog.refresh()
         self.cme_page_number = 0
         self._cme_clear_result()
         self.cme_error.set("")

@@ -68,6 +68,8 @@ class CMEReportView(ResizableArea):
         horizontal.grid(row=2, column=0, sticky="ew")
         self.table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         self.table.bind("<Control-KeyPress>", self._table_key)
+        self.table.bind("<ButtonRelease-1>", self._open_phone)
+        self.table.bind("<Return>", self._open_phone)
         self.table.bind("<Button-3>", self._table_menu)
         self.table.bind("<Shift-F10>", self._table_menu)
         self.table_frame.bind("<Configure>", self._table_layout)
@@ -120,6 +122,19 @@ class CMEReportView(ResizableArea):
                 if line.startswith(("ephone ", "ephone-dn ", "Переадресации:")):
                     self.text.tag_add("heading", f"{index}.0", f"{index}.end")
         self._schedule_fit()
+
+    def _open_phone(self, event):
+        if event.state & 0x0005:  # Keep Ctrl and Shift selection / Ctrl+Enter.
+            return
+        if event.type == tk.EventType.ButtonRelease:
+            if self.table.identify_region(event.x, event.y) != "cell":
+                return
+            item = self.table.identify_row(event.y)
+        else:
+            item = self.table.focus()
+        if item and "busy" not in self.table.item(item, "tags"):
+            tag = int(self.table.item(item, "values")[0])
+            self.app.open_phone_dialog(self.winfo_toplevel(), tag)
 
     def _table_key(self, event):
         if event.state & 1:
