@@ -1407,11 +1407,13 @@ class MacConverterApp(CMEPanel):
     def open_acl_objects(self, *, preferred=None):
         self._acl_cancel_prompt()
         if self.acl_objects_window is not None:
+            self.acl_objects_window.deiconify()
             self.acl_objects_window.lift()
             self.acl_objects_window.after_idle(self.acl_objects_editor.text.focus_set)
             return "break"
         window = tk.Toplevel(self.root)
         self.acl_objects_window = window
+        window.transient(self.root)
         window.configure(bg=self.colors["bg"])
         window.title("Группы ACL - Network Tools")
         width = min(900, self.root.winfo_screenwidth() - 60)
@@ -1536,7 +1538,15 @@ class MacConverterApp(CMEPanel):
 
         window.bind("<Control-KeyPress>", focus_editor)
         self._apply_theme()
-        window.after_idle(editor.text.focus_set)
+
+        # Request focus only after the native window is mapped, including on restore.
+        def focus_on_map(event):
+            if event.widget is window:
+                window.after_idle(editor.text.focus_set)
+
+        window.bind("<Map>", focus_on_map, add="+")
+        if window.winfo_ismapped():
+            editor.text.focus_set()
         self._acl_flow_update()
         return "break"
 

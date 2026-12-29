@@ -159,7 +159,12 @@ def test_prompt_dismissal_and_unrelated_ace_do_not_steal_focus(app):
     assert app._acl_prompt_job is None
     app.acl_protocol.set("TCP")
     wait_prompt(app)
-    app.acl_objects_window.event_generate("<Escape>")
+    # Synthetic key events follow the desktop's actual keyboard focus on Windows.
+    field = app.acl_objects_editor.text
+    field.focus_force()
+    app.root.update()
+    assert field.focus_get() is field
+    field.event_generate("<Escape>")
     app.root.update()
     app.acl_destination_port.set("80")
     assert app._acl_prompt_job is None and app.acl_objects_window is None

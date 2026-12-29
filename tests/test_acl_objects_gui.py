@@ -37,7 +37,12 @@ def test_object_window_live_paste_resolves_both_acls_and_escape_keeps_members(ap
     assert "IP-группа CLIENTS назначения" in app.acl_output.get("1.0", "end-1c")
     app.open_acl_objects()
     assert app.acl_objects_window is window
-    window.event_generate("<Escape>")
+    # Synthetic key events follow the desktop's actual keyboard focus on Windows.
+    field = app.acl_objects_editor.text
+    field.focus_force()
+    app.root.update()
+    assert field.focus_get() is field
+    field.event_generate("<Escape>")
     app.root.update()
     assert app.acl_objects_window is None and app.acl_objects_value == GROUPS
     app.open_acl_objects()
@@ -104,7 +109,12 @@ def test_named_group_accepts_raw_members_and_theme_is_safe_after_close(app):
     app.root.update()
     app._acl_flow_update()
     assert "запрос и ответ разрешены" in app.acl_conclusion.get()
-    app.acl_objects_window.event_generate("<Escape>")
+    # Synthetic key events follow the desktop's actual keyboard focus on Windows.
+    field = app.acl_objects_editor.text
+    field.focus_force()
+    app.root.update()
+    assert field.focus_get() is field
+    field.event_generate("<Escape>")
     app.root.update()
     app.set_theme("day")
     app.set_theme("night")

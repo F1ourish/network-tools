@@ -5,7 +5,7 @@ ACL интерфейса in/out, генератор паролей, кандид
 Восемь инструментов, шесть тем, расчёт при вводе и
 копирование результатов. Для готового EXE установка Python не требуется.
 
-Здесь описана тестовая сборка 1.12.0. [Скачать предыдущий релиз v1.11.0](https://github.com/F1ourish/network-tools/releases/tag/v1.11.0).
+[Скачать релиз v1.12.0](https://github.com/F1ourish/network-tools/releases/tag/v1.12.0).
 
 Инструменты расположены слева. В узком окне используйте выпадающий список сверху.
 В меню оформления доступны «Дневная», «Ночная», «Лён», «Графит», «Схема» и «Топология».
@@ -18,7 +18,7 @@ ACL интерфейса in/out, генератор паролей, кандид
 **«Развернуть»** или Ctrl+Enter открывает поле отдельно; Escape возвращает во вкладку.
 Развёрнутые редакторы синхронизируются с вкладкой, результаты обновляются вместе с расчётом.
 В ZIP находятся EXE, краткая инструкция, лицензии и отчёт проверки.
-Отдельно доступны EXE и `SHA256SUMS.txt`. [Отчёт проверки версии 1.11.0](https://github.com/F1ourish/network-tools/releases/download/v1.11.0/RELEASE_VERIFICATION.json).
+Отдельно доступны EXE и `SHA256SUMS.txt`. [Отчёт проверки версии 1.12.0](https://github.com/F1ourish/network-tools/releases/download/v1.12.0/RELEASE_VERIFICATION.json).
 
 ## Возможности
 
@@ -26,9 +26,9 @@ ACL интерфейса in/out, генератор паролей, кандид
 | --- | --- |
 | MAC | Cisco, Colon, Hyphen, Plain; lowercase/uppercase. `0011.2233.aabb` → `00:11:22:33:aa:bb` |
 | IPv4 | IP или CIDR, выбор `/0`-`/32` с полной маской в каждом пункте (например `/24 - 255.255.255.0`), ручной ввод префикса или полной маски; subnet, binary mask, wildcard, broadcast, диапазон и страницы хостов. По умолчанию `192.168.1.0/24` |
-| MTU / MSS | IP MTU / Ethernet payload / кадр с FCS; dot1q/QinQ, PPPoE, IP-in-IP, GRE, WireGuard, VXLAN, ESP, OpenVPN UDP AEAD и L2TP/IPsec; состав overhead и MSS |
+| MTU / MSS | IP MTU, Ethernet payload и кадр с FCS. VLAN/QinQ, PPPoE, MPLS, IP-in-IP, GRE, WireGuard, VXLAN, Geneve, ESP, OpenVPN и L2TP/IPsec. Проверка DF, опций IP/TCP и сегментации ClientHello TLS 1.3 с ML-KEM |
 | Маршруты | Список CIDR с подписями, longest prefix match, все совпадения и равные наиболее специфичные кандидаты |
-| ACL | Два постоянных списка Cisco IPv4 ACL in/out одного интерфейса; автоматический выбор списка для запроса и ответа по стороне интерфейса; списки до 10 портов после eq/neq; source/destination, TCP/UDP, порты, первый permit/deny, sequence number, implicit deny и причина решения. Большой редактор, номера и подсветка строк, очистка полного вывода, IP-группы, флажки отсутствия ACL и подсказки Cisco in/out. Проверка одного wildcard сохранена отдельно |
+| ACL | Два постоянных списка Cisco IPv4 ACL in/out одного интерфейса; автоматический выбор списка для запроса и ответа по стороне интерфейса; списки до 10 портов после eq/neq; source/destination, TCP/UDP, порты, первый permit/deny, sequence number, implicit deny и причина решения. Большой редактор, номера и подсветка строк, очистка полного вывода, группы адресов и портов с поиском по имени, флажки отсутствия ACL и подсказки Cisco in/out. Проверка одного wildcard сохранена отдельно |
 | Пароли | CSPRNG, длина 8-128, выбранные группы и исключения, скрытие/показ, Copy и автоочистка буфера |
 | Свободные IP | Подсеть/CIDR, вставка ARP, очистка служебных строк, исключения списком и диапазоном, проверка конкретного IPv4, страницы кандидатов и копирование |
 | CUCME | Поиск по телефону, ephone/ephone-dn ID, части имени/label/описания; связи button, type/MAC; свободные ID и телефонные номера в заданном диапазоне |
@@ -137,7 +137,7 @@ Ctrl+Shift+C - отчёт страницы. Таблица копируется 
 
 Кнопка **«Помощь · F1»** открывает назначение, шаги, пример и ограничения текущего
 инструмента. В справке маршрутов приведён готовый список CIDR и объяснён `[LPM]`;
-в ACL - пример запроса/ответа HTTPS, IP-группы, порядок правил, порты и неявный deny;
+в ACL - пример запроса/ответа HTTPS, группы адресов и портов, порядок правил, порты и неявный deny;
 в MTU - выбор слоя, профилей VPN и состава overhead.
 Справка доступна offline, прокручивается, следует за вкладкой и закрывается Escape.
 
@@ -395,9 +395,9 @@ Linux проверяет логику командой `python -m pytest -q -m "
 Полный набор pytest и запуск готового
 EXE выполняются на Windows; CI публикует только проверенную сборку.
 Фактические числа тестов, исходный commit и среда находятся в
-[`RELEASE_VERIFICATION.json`](https://github.com/F1ourish/network-tools/releases/download/v1.11.0/RELEASE_VERIFICATION.json);
+[`RELEASE_VERIFICATION.json`](https://github.com/F1ourish/network-tools/releases/download/v1.12.0/RELEASE_VERIFICATION.json);
 контрольные суммы - в
-[`SHA256SUMS.txt`](https://github.com/F1ourish/network-tools/releases/download/v1.11.0/SHA256SUMS.txt).
+[`SHA256SUMS.txt`](https://github.com/F1ourish/network-tools/releases/download/v1.12.0/SHA256SUMS.txt).
 
 [Процедура выпуска](docs/BUILD_AND_RELEASE.md), [архитектура](docs/ARCHITECTURE.md),
 [клиентская проверка](docs/TESTING.md). Целевая среда - Windows 10/11 x64;
