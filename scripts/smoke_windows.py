@@ -427,8 +427,11 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
         keys(0x11, ord("V"))
 
     def select_choice(tab_count, index):
+        # Keep hover selection out of keyboard-driven dropdowns on the small CI desktop.
+        user32.SetCursorPos(2, 2)
         focus_control(tab_count)
         keys(0x28)  # Down opens a readonly combobox.
+        time.sleep(0.15)  # Allow the separate Tk list window to acquire keyboard focus.
         keys(0x11, 0x24)  # Ctrl+Home selects the first item; Home scrolls horizontally.
         for _ in range(index):
             keys(0x28)
@@ -980,6 +983,13 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
                             "250 permit ip any any log"
                         )
                         paste_control(11, interface_out)
+                        # Finish both debounced pastes before tabbing to the interface selector.
+                        copy_tool(
+                            "со стороны источника",
+                            "ACL in: SERVICE-FROM; запрос",
+                            "РАЗРЕШЁН: sequence 160",
+                            "ACL out: SERVICE-TO; ответ",
+                        )
                         select_choice(6, 1)  # Interface next to the destination subnet.
                         report = copy_tool(
                             "со стороны назначения",
