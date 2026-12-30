@@ -5,7 +5,7 @@ ACL интерфейса in/out, генератор паролей, кандид
 Восемь инструментов, шесть тем, расчёт при вводе и
 копирование результатов. Для готового EXE установка Python не требуется.
 
-[Скачать релиз v1.12.0](https://github.com/F1ourish/network-tools/releases/tag/v1.12.0).
+[Скачать релиз v1.13.0](https://github.com/F1ourish/network-tools/releases/tag/v1.13.0).
 
 Инструменты расположены слева. В узком окне используйте выпадающий список сверху.
 В меню оформления доступны «Дневная», «Ночная», «Лён», «Графит», «Схема» и «Топология».
@@ -18,7 +18,7 @@ ACL интерфейса in/out, генератор паролей, кандид
 **«Развернуть»** или Ctrl+Enter открывает поле отдельно; Escape возвращает во вкладку.
 Развёрнутые редакторы синхронизируются с вкладкой, результаты обновляются вместе с расчётом.
 В ZIP находятся EXE, краткая инструкция, лицензии и отчёт проверки.
-Отдельно доступны EXE и `SHA256SUMS.txt`. [Отчёт проверки версии 1.12.0](https://github.com/F1ourish/network-tools/releases/download/v1.12.0/RELEASE_VERIFICATION.json).
+Отдельно доступны EXE и `SHA256SUMS.txt`. [Отчёт проверки версии 1.13.0](https://github.com/F1ourish/network-tools/releases/download/v1.13.0/RELEASE_VERIFICATION.json).
 
 ## Возможности
 
@@ -400,9 +400,9 @@ Linux проверяет логику командой `python -m pytest -q -m "
 Полный набор pytest и запуск готового
 EXE выполняются на Windows; CI публикует только проверенную сборку.
 Фактические числа тестов, исходный commit и среда находятся в
-[`RELEASE_VERIFICATION.json`](https://github.com/F1ourish/network-tools/releases/download/v1.12.0/RELEASE_VERIFICATION.json);
+[`RELEASE_VERIFICATION.json`](https://github.com/F1ourish/network-tools/releases/download/v1.13.0/RELEASE_VERIFICATION.json);
 контрольные суммы - в
-[`SHA256SUMS.txt`](https://github.com/F1ourish/network-tools/releases/download/v1.12.0/SHA256SUMS.txt).
+[`SHA256SUMS.txt`](https://github.com/F1ourish/network-tools/releases/download/v1.13.0/SHA256SUMS.txt).
 
 [Процедура выпуска](docs/BUILD_AND_RELEASE.md), [архитектура](docs/ARCHITECTURE.md),
 [клиентская проверка](docs/TESTING.md). Целевая среда - Windows 10/11 x64;
