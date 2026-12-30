@@ -80,6 +80,8 @@ class CMEPanel:
         self.cme_pair_filter = tk.StringVar(self.root, value=FREE_FIRST)
         self.cme_first = tk.StringVar(self.root, value="1")
         self.cme_last = tk.StringVar(self.root, value="100")
+        self._cme_ranges = {}
+        self._cme_range_kind = PAIR_RESOURCE
         self.cme_error = tk.StringVar(self.root)
         self.cme_notice = tk.StringVar(self.root)
         self.cme_summary = tk.StringVar(self.root, value="Вставьте конфигурацию ephone/ephone-dn.")
@@ -283,9 +285,10 @@ class CMEPanel:
         self.cme_source = profile
         self.cme_when = time.strftime("%H:%M:%S")
         self.cme_refresh_button.grid()
+        self._cme_ranges[PAIR_RESOURCE] = ("1", str(snapshot.max_dn or 100))
         if self.cme_free_kind.get() == PAIR_RESOURCE:
             self.cme_first.set("1")
-            self.cme_last.set(str(snapshot.max_dn or 100))
+            self.cme_last.set(self._cme_ranges[PAIR_RESOURCE][1])
         self._cme_parse()
         if snapshot.max_dn is None or snapshot.max_ephones is None:
             self.cme_summary.set(self.cme_config.summary() + " Не все лимиты известны.")
@@ -652,6 +655,19 @@ class CMEPanel:
             self.focus_input()
 
     def _cme_controls_changed(self, *_args):
+        if self._cme_range_kind is None:
+            return
+        kind = self.cme_free_kind.get()
+        if kind != self._cme_range_kind:
+            self._cme_ranges[self._cme_range_kind] = (self.cme_first.get(), self.cme_last.get())
+            # Ignore the two nested variable traces until both bounds are ready.
+            self._cme_range_kind = None
+            try:
+                first, last = self._cme_ranges.get(kind, ("1", "100"))
+                self.cme_first.set(first)
+                self.cme_last.set(last)
+            finally:
+                self._cme_range_kind = kind
         self._cme_filter_visibility()
         self.cme_page_number = 0
         self.cme_page_value.set("1")

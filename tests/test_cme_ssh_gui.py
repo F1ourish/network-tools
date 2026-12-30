@@ -107,3 +107,25 @@ def test_auth_error_and_cancel_preserve_previous_input(app, monkeypatch):
     assert done.wait(3)
     app.root.update()
     assert app.cme_config is old
+
+
+def test_ssh_limits_and_extension_ranges_are_independent(app):
+    from mac_converter.cme import PAIR_RESOURCE
+    from mac_converter.cme_profiles import Profile
+
+    app.select_tool(7)
+    app.cme_mode.set("free")
+    app.cme_free_kind.set("Телефонные номера")
+    app.cme_first.set("31001")
+    app.cme_last.set("31050")
+    app.apply_cme_snapshot(Profile("cme.test", 22, "test"), SAMPLE)
+    app.root.update()
+    assert (app.cme_first.get(), app.cme_last.get()) == ("31001", "31050")
+    app.cme_free_kind.set(PAIR_RESOURCE)
+    assert (app.cme_first.get(), app.cme_last.get()) == ("1", "200")
+    assert app.cme_config.max_ephones == 40
+    app.cme_first.set("100")
+    app.cme_free_kind.set("Телефонные номера")
+    assert (app.cme_first.get(), app.cme_last.get()) == ("31001", "31050")
+    app.cme_free_kind.set(PAIR_RESOURCE)
+    assert (app.cme_first.get(), app.cme_last.get()) == ("100", "200")
