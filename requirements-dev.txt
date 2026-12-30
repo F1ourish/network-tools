@@ -1,6 +1,13 @@
 # Exact direct and transitive versions for Python 3.12, Windows x64 / Linux x64.
 ttkbootstrap==2.2.3
 Pillow==12.3.0
+paramiko==5.1.0
+bcrypt==5.1.0
+cryptography==51.0.1
+invoke==3.0.4
+PyNaCl==1.6.2
+cffi==2.1.1
+pycparser==3.12
 pytest==8.4.2
 ruff==0.13.3
 iniconfig==2.3.0

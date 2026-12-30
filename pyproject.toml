@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mac-address-converter"
 dynamic = ["version"]
-description = "Portable offline network tools: MAC, IPv4, MTU/MSS, routes, ACL, ARP, CUCME and passwords"
+description = "Portable network tools: MAC, IPv4, MTU/MSS, routes, ACL, ARP, CUCME and passwords"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
-dependencies = ["ttkbootstrap==2.2.3", "Pillow==12.3.0"]
+dependencies = ["ttkbootstrap==2.2.3", "Pillow==12.3.0", "paramiko==5.1.0"]
 
 [project.scripts]
 macconv = "mac_converter.cli:main"

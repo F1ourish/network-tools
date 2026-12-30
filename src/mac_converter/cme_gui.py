@@ -1,7 +1,9 @@
 """CUCME workspace: adjustable panes, paired inventory and separate diagnostics."""
 
 import re
+import time
 import tkinter as tk
+from tkinter import messagebox
 
 import ttkbootstrap as ttk
 
@@ -24,6 +26,8 @@ from .cme import (
     section_availability,
 )
 from .cme_dialog import PhoneDialog
+from .cme_profiles import Profiles
+from .cme_ssh_dialog import SSHDialog
 from .cme_view import CMEReportView
 from .network import InvalidNetworkInput
 from .panels import expand_button, pane_split
@@ -55,6 +59,9 @@ ephone 760
 
 class CMEPanel:
     def _build_cme(self, page):
+        self.cme_profiles = self.cme_last_profile = self.cme_session_password = None
+        self.cme_ssh_dialog = self.cme_source = None
+        self.cme_loaded_at = 0
         self.cme_model = "7942"
         self.cme_dialog = None
         self._cme_job = None
@@ -115,9 +122,17 @@ class CMEPanel:
             self.cme_free_frame, "до (включительно)", self.cme_last, 2
         )
         self.cme_free_frame.grid_remove()
-        ttk.Label(page, textvariable=self.cme_notice, bootstyle="secondary").grid(
-            row=2, column=0, sticky="ew", pady=(0, 3)
+        source = ttk.Frame(page)
+        source.grid(row=2, column=0, sticky="ew", pady=(0, 3))
+        source.columnconfigure(0, weight=1)
+        ttk.Label(source, textvariable=self.cme_notice, bootstyle="secondary", width=1).grid(
+            row=0, column=0, sticky="ew"
         )
+        self.cme_refresh_button = ttk.Button(source, text="Обновить", command=self.refresh_cme)
+        self.cme_refresh_button.grid(row=0, column=1, padx=(4, 0))
+        self.cme_refresh_button.grid_remove()
+        self.cme_ssh_button = ttk.Button(source, text="SSH · F5", command=self.open_cme_ssh)
+        self.cme_ssh_button.grid(row=0, column=2, padx=(5, 0))
         self.cme_panes = ttk.Panedwindow(page, orient="vertical")
         self.cme_panes.grid(row=3, column=0, sticky="nsew")
         input_panel = ttk.Frame(self.cme_panes)
@@ -209,6 +224,7 @@ class CMEPanel:
             widget.bind("<Control-Return>", self.open_cme_report)
         for key, command in (
             ("F4", self.focus_cme_config),
+            ("F5", self.open_cme_ssh),
             ("F6", self.focus_cme_result),
             ("F8", self.open_cme_notes),
         ):
@@ -231,10 +247,61 @@ class CMEPanel:
         self._cme_clear_result()
         self._cme_update_notes()
 
+    def open_cme_ssh(self, _event=None):
+        if self.cme_ssh_dialog is not None:
+            self.cme_ssh_dialog.lift()
+            return "break"
+        if self.cme_profiles is None:
+            try:
+                self.cme_profiles = Profiles(self.settings.path.with_name("cme-ssh.json"))
+            except ValueError as exc:
+                messagebox.showerror("Профили SSH", str(exc), parent=self.root)
+                return "break"
+        self.cme_ssh_dialog = SSHDialog(self)
+        return "break"
+
+    def refresh_cme(self):
+        if not self.cme_source:
+            return
+        profile = self.cme_source
+        self.cme_last_profile = profile
+        self.open_cme_ssh()
+        if (
+            self.cme_ssh_dialog
+            and self.cme_session_password
+            and self.cme_session_password[0] == profile
+        ):
+            self.cme_ssh_dialog.start()
+
+    def apply_cme_snapshot(self, profile, snapshot):
+        for editor in (self.cme_editor, self.cme_expanded_editor):
+            if editor is not None:
+                editor.set_text(snapshot.text)
+                editor.text.edit_reset()
+        self._cme_config_changed()
+        self.cme_loaded_at = time.monotonic()
+        self.cme_source = profile
+        self.cme_when = time.strftime("%H:%M:%S")
+        self.cme_refresh_button.grid()
+        if self.cme_free_kind.get() == PAIR_RESOURCE:
+            self.cme_first.set("1")
+            self.cme_last.set(str(snapshot.max_dn or 100))
+        self._cme_parse()
+        if snapshot.max_dn is None or snapshot.max_ephones is None:
+            self.cme_summary.set(self.cme_config.summary() + " Не все лимиты известны.")
+
     def open_phone_dialog(self, parent, tag):
         view = self.cme_free_result
         if not isinstance(view, SectionAvailability) or view.config is not self.cme_config:
             return
+        if self.cme_source and time.monotonic() - self.cme_loaded_at >= 300:
+            if messagebox.askyesno(
+                "Снимок CUCME",
+                "Снимок старше пяти минут. Обновить его и заново выбрать свободную строку?",
+                parent=parent,
+            ):
+                self.refresh_cme()
+                return
         if self.cme_dialog is None:
             self.cme_dialog = PhoneDialog(self, parent, view, tag)
         else:
@@ -325,6 +392,12 @@ class CMEPanel:
             if self._cme_rows
             else "Разделитель меняет высоту областей. Конфиг остаётся в памяти до очистки или закрытия."
         )
+        if self.cme_source and not error:
+            host = self.cme_source.host
+            if len(host) > 36:
+                host = host[:33] + "…"
+            hint = "   ·   Нажмите строку с ✓ для создания" if self._cme_rows else ""
+            self.cme_notice.set(f"SSH   ·   {host}   ·   Снимок {self.cme_when}{hint}")
         if self.cme_notes_window is not None:
             self._set_text(
                 self.cme_notes_output,
@@ -512,6 +585,8 @@ class CMEPanel:
     def _cme_config_changed(self, event=None):
         if self._cme_syncing_input:
             return
+        self.cme_source = None
+        self.cme_refresh_button.grid_remove()
         self._cme_syncing_input = True
         try:
             source = event.widget if event is not None else self.cme_config_input

@@ -46,6 +46,13 @@ for component, package in (("ttkbootstrap", "ttkbootstrap"), ("Pillow", "pillow"
     if license_path is None or not license_path.is_file():
         raise SystemExit(f"Missing {component} license in the pinned installation")
     notices.append((str(license_path), f"third_party/{component}"))
+for package in ("paramiko", "bcrypt", "cryptography", "invoke", "pynacl", "cffi", "pycparser"):
+    installed = distribution(package)
+    paths = [installed.locate_file(p) for p in installed.files or []
+             if ".dist-info/licenses/" in str(p) and p.name.startswith("LICENSE")]
+    if not paths or not all(p.is_file() for p in paths):
+        raise SystemExit(f"Missing SSH runtime license: {package}")
+    notices.extend((str(p), f"third_party/{package}") for p in paths)
 icon_license = distribution("ttkbootstrap").locate_file("ttkbootstrap/assets/icons/LICENSE")
 if not icon_license.is_file():
     raise SystemExit("Missing bundled Bootstrap Icons license")

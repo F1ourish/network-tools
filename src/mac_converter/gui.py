@@ -2326,6 +2326,7 @@ class MacConverterApp(CMEPanel):
 
     def _destroyed(self, event):
         if event.widget == self.root:
+            self.cme_session_password = None
             self._cancel_cme_job()
             self._cancel_free_ip_job()
             if self._acl_job is not None:

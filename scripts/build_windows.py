@@ -64,7 +64,9 @@ def main() -> int:
         "platform": platform.platform(),
         "runner_image": os.environ.get("ImageVersion"),
         "python": sys.version,
-        "dependencies": {name: version(name) for name in ("ttkbootstrap", "Pillow", "pyinstaller")},
+        "dependencies": {
+            name: version(name) for name in ("ttkbootstrap", "Pillow", "pyinstaller", "paramiko")
+        },
         "pytest": test_counts,
         "smoke": report,
     }

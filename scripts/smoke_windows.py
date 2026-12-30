@@ -92,6 +92,8 @@ def verify_binary(binary: Path) -> list[str]:
         "third_party/ttkbootstrap/license",
         "third_party/pillow/license",
         "third_party/bootstrapicons/license",
+        "third_party/paramiko/license",
+        "third_party/cryptography/license",
     ):
         assert required in names, f"Missing embedded runtime component: {required}"
     assert any(
@@ -1524,6 +1526,11 @@ def run_ui_checks(binary: Path) -> tuple[list[str], list[dict]]:
 
                             wait_until(selected)
 
+                        keys(0x74)  # F5 opens connection settings, no automatic network traffic.
+                        ssh_window = activate_cme_window("SSH · Cisco CME")
+                        save_screenshot(ssh_window, Path("smoke-results/cme-ssh.png"))
+                        return_to_cme(ssh_window)
+                        checks.append("CME SSH dialog opens and cancels without a connection")
                         paste_cme_config(cme_values)
                         paste("585")
                         cme_lookup = copy_tool(

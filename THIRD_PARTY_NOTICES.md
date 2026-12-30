@@ -13,6 +13,12 @@
 | Bootstrap Icons | ttkbootstrap/assets/icons/LICENSE; полный bundled notice сохранён |
 | Pillow | 12.3.0; distribution .dist-info/licenses/LICENSE, включая notices включённых компонентов |
 
+| SSH | [Paramiko 5.1.0](https://pypi.org/project/paramiko/5.1.0/) (LGPL-2.1), bcrypt, cryptography, Invoke, PyNaCl, cffi, pycparser. Файлы LICENSE из установленных пакетов |
+
+Исходный код Paramiko доступен в исходном дистрибутиве по ссылке выше.
+Для замены библиотеки можно запустить исходный проект со своей версией зависимости
+или пересобрать EXE по инструкции в docs/BUILD_AND_RELEASE.md.
+
 Spec прерывает сборку при отсутствии notice. Smoke проверяет оригинальные
 файлы в архиве EXE и ресурсы ttkbootstrap. Скрипт сборки извлекает те же notices
 в ZIP, сохраняя их содержание. Не удалять third_party при распространении ZIP.
